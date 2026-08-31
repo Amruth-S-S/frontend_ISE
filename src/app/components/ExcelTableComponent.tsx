@@ -13,7 +13,9 @@ import {
   Edit2,
   RefreshCw,
   Database,
+  Coins,
 } from "lucide-react";
+import CurrencySettings from "./CurrencySetting";
 
 interface FieldData {
   id: number;
@@ -82,6 +84,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
   const [showLogoModal, setShowLogoModal] = useState(false);
   const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [showCurrencySettings, setShowCurrencySettings] = useState(false);
   const [expandedTableId, setExpandedTableId] = useState<string | null>(null);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -1084,6 +1087,17 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
+  // Currency Settings is its own full panel (with its own "Master Data" button
+  // to switch back) — swap it in for the whole tab rather than nesting it.
+  if (showCurrencySettings) {
+    return (
+      <CurrencySettings
+        boardId={boardId ?? undefined}
+        onSwitchToMasterData={() => setShowCurrencySettings(false)}
+      />
+    );
+  }
+
   return (
     <div className="p-4 sm:p-6">
       <div className="max-w-full mx-auto space-y-5">
@@ -1153,6 +1167,15 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              onClick={() => setShowCurrencySettings(true)}
+              disabled={!boardId}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={!boardId ? "Select a board first" : undefined}
+            >
+              <Coins className="w-4 h-4" />
+              Currency Settings
+            </button>
             {canManageOrgLogo && (
               <button
                 onClick={() => setShowLogoModal(true)}

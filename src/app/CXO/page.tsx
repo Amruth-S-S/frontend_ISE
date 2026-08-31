@@ -392,7 +392,7 @@ export default function CXO() {
         } else { showToast("No data returned from the server."); }
       } else {
         if (!selectedBoardId) { showToast("Board ID is required.", 'info'); setIsLoading(false); return; }
-        const url = new URL(`${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v4?`);
+        const url = new URL(`${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v5?`);
         url.searchParams.append("input_text", newPromptName.trim());
         url.searchParams.append("board_id", selectedBoardId);
         url.searchParams.append("user_name", userData.userName || "Unknown User");
@@ -945,13 +945,13 @@ export default function CXO() {
       {/* Sidebar */}
       <div className={`hidden md:flex flex-col bg-white border-r border-gray-200 flex-shrink-0 transition-all duration-300 overflow-hidden ${isSidebarCollapsed ? 'w-14' : 'w-60'}`}>
         {/* Logo + collapse button row */}
-        <div className="flex items-center justify-between px-3 py-3 border-b border-gray-100 flex-shrink-0">
+        <div className="flex items-center justify-between px-3 py-4 border-b border-gray-100 flex-shrink-0">
           {!isSidebarCollapsed && (
-            <div className="flex-1 flex items-center justify-start">
+            <div className="flex-1 flex items-center justify-center">
               {orgLogoUrl ? (
-                <img src={orgLogoUrl} alt="Logo" className="max-h-9 object-contain" />
+                <img src={orgLogoUrl} alt="Logo" width={160} height={56} className="max-h-14 w-auto object-contain" />
               ) : (
-                <div className="h-9 w-24 bg-gray-200 animate-pulse rounded" />
+                <div className="h-14 w-32 bg-gray-200 animate-pulse rounded" />
               )}
             </div>
           )}
@@ -1157,8 +1157,8 @@ export default function CXO() {
         <div className="p-3">
           <div className="flex justify-between items-center mb-3">
             {orgLogoUrl
-              ? <img src={orgLogoUrl} alt="Logo" className="h-12 object-contain" />
-              : <Image src={loginImage} alt="Logo" width={110} height={48} className="rounded-md object-contain" />}
+              ? <img src={orgLogoUrl} alt="Logo" className="h-14 object-contain" />
+              : <Image src={loginImage} alt="Logo" width={130} height={56} className="rounded-md object-contain" />}
             <button onClick={toggleMobileMenu} className="p-1.5"><X className="w-5 h-5" /></button>
           </div>
           <nav className="mt-3 space-y-1.5">
@@ -1402,10 +1402,10 @@ export default function CXO() {
                 <img
                   src={orgLogoUrl}
                   alt="Logo"
-                  className="max-h-10 object-contain"
+                  className="max-h-12 w-auto object-contain"
                 />
               ) : (
-                <div className="h-10 w-full bg-gray-100 animate-pulse rounded-lg"></div>
+                <div className="h-12 w-full bg-gray-100 animate-pulse rounded-lg"></div>
               )}
             </div>
           </div>

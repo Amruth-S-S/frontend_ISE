@@ -3519,7 +3519,7 @@ const SpeechRecognition =
     }
 
     try {
-      const url = new URL(`${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v4?`);
+      const url = new URL(`${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v5?`);
       url.searchParams.append("input_text", promptText);
       url.searchParams.append("board_id", boardId);
       url.searchParams.append("user_name", "");
@@ -3661,7 +3661,7 @@ const SpeechRecognition =
 
     try {
       const url = new URL(
-        `${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v4?`
+        `${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v5?`
       );
 
       // Append parameters
