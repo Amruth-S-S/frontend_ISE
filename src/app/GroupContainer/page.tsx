@@ -4705,7 +4705,6 @@ const SpeechRecognition =
                     {label}
                   </button>
                 ))}
-                {!hideUsRestrictedTabs && <LiveData />}
                 <button
                   className={`flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-medium transition-all duration-200 text-xs whitespace-nowrap ${activeTab === "doctodata"
                     ? "bg-blue-600 text-white shadow-sm"
@@ -4716,6 +4715,7 @@ const SpeechRecognition =
                   <FileScan className="w-3.5 h-3.5 flex-shrink-0" />
                   Doc To Data
                 </button>
+                {!hideUsRestrictedTabs && <LiveData />}
               </div>
 
               {/* Mobile: dropdown */}

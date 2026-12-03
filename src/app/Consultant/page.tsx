@@ -1,7 +1,6 @@
 "use client"
 import Image from 'next/image';
 import './consultant.css'
-import loginImage from '../assets/logo.jpg';
 import onevegaAiLogo from '../assets/onevega_ai.png';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -121,7 +120,7 @@ export default function Page() {
             <header className="consultant-navbar">
                 {/* Left: Logo */}
                 <div className="consultant-navbar-logo">
-                    <Image src={loginImage} alt="Logo" className="consultant-logo-img" />
+                    <Image src={onevegaAiLogo} alt="OneVega AI Solutions Pvt. Ltd" className="consultant-logo-img" priority />
                 </div>
 
                 {/* Center: Nav links */}

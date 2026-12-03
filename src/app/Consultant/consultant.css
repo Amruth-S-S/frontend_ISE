@@ -21,8 +21,8 @@
 }
 
 .consultant-logo-img {
-  width: 120px;
-  height: auto;
+  height: 52px;
+  width: auto;
   object-fit: contain;
 }
 
@@ -361,7 +361,7 @@
 
 @media screen and (max-width: 480px) {
   .consultant-navbar { padding: 0 12px; height: 56px; }
-  .consultant-logo-img { width: 100px; }
+  .consultant-logo-img { height: 44px; width: auto; }
   .consultant-main-logo { width: 160px; }
   .consultant-cards-container { flex-direction: column; align-items: center; width: 100%; }
   .consultant-card { width: 100%; max-width: 280px; }

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import loginImage from '../Login/logo.jpg';
+import loginImage from '../assets/onevega_ai.png';
 import './Login.css';
 import { toast, ToastContainer } from 'react-toastify';
 import Spinner from '../components/Spinner';
@@ -975,7 +975,7 @@ export default function Login() {
         <div className="overlay">
           <h1>Global Business Solutions <br />with <span>AI Analytics</span></h1>
           <div className={`form-container ${['signup', 'signup-verify'].includes(currentForm) ? 'signup-mode' : ''}`}>
-            <Image src={loginImage} alt="Login" className="logo" />
+            <Image src={loginImage} alt="OneVega AI Solutions Pvt. Ltd" className="logo" priority />
             {(['email-login', 'phone-entry', 'phone-verify', 'signup', 'signup-verify'] as FormState[]).includes(currentForm) && (
               <div className="tab-navigation">
                 <button className={`tab-button ${['email-login', 'phone-entry', 'phone-verify'].includes(currentForm) ? 'active' : ''}`} onClick={() => setCurrentForm('email-login')}>LOGIN</button>
