@@ -408,7 +408,13 @@ function GroupContainerPage() {
   }, [translatedPromptDisplay, selectedPrompt, isResultModalOpen]);
   const [, setLoadingPromptPlay] = useState<string | null>(null);
   const [loadingPromptsRepository,] = useState(false);
-  const [activeTab, setActiveTab] = useState("prompts"); // State to manage active tab
+  // "" = still deciding: a board opens on Manage Prompts when it has prompts, otherwise on Master Data
+  const [activeTab, setActiveTab] = useState("");
+  const initialTabBoardRef = useRef<string | null>(null); // board still waiting for its first tab
+  useEffect(() => {
+    initialTabBoardRef.current = boardId;
+    setActiveTab(boardId ? "" : "master");
+  }, [boardId]);
   const [returnTab, setReturnTab] = useState("prompts"); // Tab to return to when closing result modal
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [editRow, setEditRow] = useState<TableRow | null>(null);
@@ -3541,6 +3547,12 @@ const SpeechRecognition =
 
         setPrompts(data);
 
+        // First load of this board: pick the opening tab
+        if (initialTabBoardRef.current === boardId) {
+          initialTabBoardRef.current = null;
+          setActiveTab(prev => (prev === "" ? (data.length > 0 ? "prompts" : "master") : prev));
+        }
+
         // Reload generatedPromptIds right here so G1 labels always show
         // even after login/logout or CXO navigation
         try {
@@ -3571,6 +3583,10 @@ const SpeechRecognition =
       } catch (error) {
         setError(error instanceof Error ? error.message : "An unknown error occurred");
         console.error("Error fetching prompts:", error);
+        if (initialTabBoardRef.current === boardId) {
+          initialTabBoardRef.current = null;
+          setActiveTab(prev => (prev === "" ? "master" : prev));
+        }
       } finally {
         setIsLoading(false);
       }
@@ -4665,11 +4681,11 @@ const SpeechRecognition =
               {/* Desktop: horizontal tabs */}
               <div className="hidden md:flex items-center gap-2 p-1 pb-2.5 overflow-x-auto tabs-scroll">
                 {[
+                  { key: "master",          label: t("tabs.masterData"),        Icon: Layers },
                   { key: "tables",          label: t("tabs.manageTables"),      Icon: Table2 },
                   { key: "documentation",   label: t("tabs.aiDocumentation"),   Icon: FileText },
                   { key: "prompts",         label: t("tabs.managePrompts"),     Icon: MessageCircle },
                   { key: "repository",      label: t("tabs.promptsRepository"), Icon: FolderOpen },
-                  { key: "master",          label: t("tabs.masterData"),        Icon: Layers },
                   { key: "parameter",       label: "Manage Filter",             Icon: Filter },
                   // { key: "parameter",  label: t("tabs.parameterSettings") },
                   // { key: "timeline",   label: t("tabs.timelineSettings") },
@@ -4710,6 +4726,7 @@ const SpeechRecognition =
                 >
                   <span>
                     {[
+                      { key: "master",        label: t("tabs.masterData") },
                       { key: "tables",        label: t("tabs.manageTables") },
                       { key: "documentation", label: t("tabs.aiDocumentation") },
                       { key: "prompts",       label: t("tabs.managePrompts") },
@@ -4717,7 +4734,6 @@ const SpeechRecognition =
 
                       // { key: "tally",      label: "Manage ETL" },
 
-                      { key: "master",        label: t("tabs.masterData") },
                       // { key: "parameter",  label: t("tabs.parameterSettings") },
                       // { key: "timeline",   label: t("tabs.timelineSettings") },
                       // { key: "kpi",           label: t("tabs.kpiUpdates") },
@@ -4733,6 +4749,7 @@ const SpeechRecognition =
                   <div className="mt-1 bg-white border border-gray-200 rounded-lg shadow-md z-50">
                     <div className="p-1.5 space-y-0.5 max-h-52 overflow-y-auto">
                       {[
+                        { key: "master",        label: t("tabs.masterData") },
                         { key: "tables",        label: t("tabs.manageTables") },
                         { key: "documentation", label: t("tabs.aiDocumentation") },
                         { key: "prompts",       label: t("tabs.managePrompts") },
@@ -4740,7 +4757,6 @@ const SpeechRecognition =
 
                         // { key: "tally",      label: "Manage ETL" },
 
-                        { key: "master",        label: t("tabs.masterData") },
                         // { key: "parameter",  label: t("tabs.parameterSettings") },
                         // { key: "timeline",   label: t("tabs.timelineSettings") },
                         // { key: "kpi",           label: t("tabs.kpiUpdates") },
@@ -7864,6 +7880,8 @@ const SpeechRecognition =
 
 
         {activeTab === "doctodata" && <DocumentExtraction />}
+
+        {activeTab === "" && <div className="mt-4"><CardGridSkeleton count={10} /></div>}
 
         {activeTab === "master" && (
           <ExcelTableComponent boardId={boardId} />

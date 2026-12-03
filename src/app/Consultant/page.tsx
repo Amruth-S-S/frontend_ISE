@@ -2,6 +2,7 @@
 import Image from 'next/image';
 import './consultant.css'
 import loginImage from '../assets/logo.jpg';
+import onevegaAiLogo from '../assets/onevega_ai.png';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Settings, Menu, X } from 'lucide-react';
@@ -182,7 +183,7 @@ export default function Page() {
             <main className="consultant-main">
                 {/* Large Logo */}
                 <div className="consultant-logo-section">
-                    <Image src={loginImage} alt="GBusiness AI" className="consultant-main-logo" />
+                    <Image src={onevegaAiLogo} alt="OneVega AI Solutions Pvt. Ltd" className="consultant-main-logo" priority />
                 </div>
 
                 {/* Cards */}
