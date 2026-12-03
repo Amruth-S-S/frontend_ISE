@@ -37,6 +37,7 @@ import {
   type Plugin,
   // ChartData,
 } from "chart.js";
+import { readBoardNames, BOARD_NAMES_EVENT } from "../utils/boardNames";
 import { CardGridSkeleton, RowsSkeleton, ChipsSkeleton, ResultSkeleton } from "../components/Skeletons";
 import RunningPrompt from "../components/RunningPrompt";
 import DocumentExtraction from "../components/DocumentExtraction";
@@ -1360,27 +1361,43 @@ useEffect(() => {
   const [boardDisplayName, setBoardDisplayName] = useState<string>("");
 
   useEffect(() => {
-    if (!mainBoardId || !boardId) return;
-    let userId = "";
-    const stored = typeof window !== "undefined" ? sessionStorage.getItem("currentUserData") : null;
-    if (stored) {
-      try { userId = JSON.parse(stored).userId || ""; } catch { /* */ }
+    // Clear the previous board's names, then show the sidebar's names right away
+    const apply = () => {
+      const n = readBoardNames(mainBoardId, boardId);
+      if (n.mainBoard) setMainBoardDisplayName(n.mainBoard);
+      if (n.board) setBoardDisplayName(n.board);
+    };
+    setMainBoardDisplayName("");
+    setBoardDisplayName("");
+    apply();
+    window.addEventListener(BOARD_NAMES_EVENT, apply);
+
+    // Backup: the per-user tree API (fills in anything the sidebar hasn't shared yet)
+    if (mainBoardId && boardId) {
+      let userId = "";
+      try {
+        const stored = sessionStorage.getItem("currentUserData");
+        if (stored) { const d = JSON.parse(stored); userId = d.userId || d.user_id || d.id || ""; }
+      } catch { /* */ }
+      if (!userId) userId = localStorage.getItem("loggedInUserId") || "";
+      if (userId) {
+        fetch(`${API_BASE_URL}/main-boards/get_all_info_tree?user_id=${userId}`, {
+          headers: { Accept: "application/json", "X-API-Key": EXCEL_API_KEY },
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then((data: Array<{ id?: string | number; main_board_id: string; name: string; boards: Record<string, { name: string; is_active: boolean }> }> | null) => {
+            if (!Array.isArray(data)) return;
+            const mb = data.find(m => String(m.main_board_id) === String(mainBoardId) || String(m.id) === String(mainBoardId));
+            if (mb) {
+              if (mb.name) setMainBoardDisplayName(prev => prev || mb.name);
+              const board = mb.boards?.[boardId];
+              if (board?.name) setBoardDisplayName(prev => prev || board.name);
+            }
+          })
+          .catch(() => { /* silently fail */ });
+      }
     }
-    if (!userId) return;
-    fetch(`${API_BASE_URL}/main-boards/get_all_info_tree?user_id=${userId}`, {
-      headers: { Accept: "application/json", "X-API-Key": EXCEL_API_KEY },
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then((data: Array<{ id?: string | number; main_board_id: string; name: string; boards: Record<string, { name: string; is_active: boolean }> }> | null) => {
-        if (!Array.isArray(data)) return;
-        const mb = data.find(m => String(m.main_board_id) === String(mainBoardId) || String(m.id) === String(mainBoardId));
-        if (mb) {
-          setMainBoardDisplayName(mb.name || "");
-          const board = mb.boards?.[boardId];
-          if (board) setBoardDisplayName(board.name || "");
-        }
-      })
-      .catch(() => { /* silently fail */ });
+    return () => window.removeEventListener(BOARD_NAMES_EVENT, apply);
   }, [mainBoardId, boardId]);
 
   // Add this useEffect to filter prompts based on search term

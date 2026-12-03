@@ -6,6 +6,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useLanguage } from '../context/LanguageContext';
 import { translateBatch } from '../utils/translateService';
 import Link from 'next/link';
+import { BOARD_NAMES_KEY, BOARD_NAMES_EVENT } from '../utils/boardNames';
 import {
   LayoutDashboard,
   ChevronDown,
@@ -573,6 +574,20 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
     if (orgId !== null) fetchGroupRefItems();
   }, [clientUserId, orgId]);
 
+  // Share the board names the sidebar shows with the board page's breadcrumb, so
+  // both use the same source (this tree includes boards shared through roles/groups).
+  useEffect(() => {
+    if (groupRefItems.length === 0) return;
+    const mainBoards: Record<string, string> = {};
+    const boards: Record<string, string> = {};
+    groupRefItems.forEach(mb => {
+      mainBoards[mb.main_board_id] = mb.name;
+      Object.entries(mb.boards ?? {}).forEach(([bId, b]) => { boards[`${mb.main_board_id}:${bId}`] = b.name; });
+    });
+    try { sessionStorage.setItem(BOARD_NAMES_KEY, JSON.stringify({ mainBoards, boards })); } catch { /* storage unavailable */ }
+    window.dispatchEvent(new Event(BOARD_NAMES_EVENT));
+  }, [groupRefItems]);
+
   // ── Once orgId resolves: show cached preview instantly, then fetch the real blob ──
   useEffect(() => {
     if (orgId && orgId > 0) {
@@ -1068,11 +1083,15 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
                                   <div
                                     key={boardId}
                                     className={`flex items-center justify-between p-2 rounded-md cursor-pointer transition-all duration-200 group ${activeBoardId === boardId ? 'bg-blue-600/50 shadow-sm border border-blue-400/30' : 'hover:bg-blue-700/25'}`}
-                                    onClick={() => handleBoardClick(boardId)}
+                                    // The whole row opens the board, not just the name text
+                                    onClick={() => {
+                                      handleBoardClick(boardId);
+                                      router.push(`/GroupContainer?${new URLSearchParams({ main_board_id: String(item.main_board_id), board_id: boardId, screenRole: String(currentScreenRole ?? '') })}`);
+                                    }}
                                   >
                                     <Link
                                       href={{ pathname: '/GroupContainer', query: { main_board_id: item.main_board_id, board_id: boardId, screenRole: currentScreenRole } }}
-                                      onClick={closeMobileMenu}
+                                      onClick={e => { e.stopPropagation(); handleBoardClick(boardId); }}
                                       className="flex-1 text-black text-xs font-medium truncate"
                                     >
                                       {searchQuery
