@@ -7,6 +7,7 @@ import 'react-toastify/dist/ReactToastify.css';
 import { useTranslation } from 'react-i18next';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
+import AccountMenu from '../components/AccountMenu';
 import LanguageSelector from '../components/LanguageSelector';
 import { Search, Edit2, Trash2, ChevronUp, ChevronDown, ArrowUpDown, X, Eye, EyeOff } from 'lucide-react';
 
@@ -524,6 +525,7 @@ export default function UserList() {
               </div>
             )}
           </div>
+          <AccountMenu />
         </div>
       </header>
 

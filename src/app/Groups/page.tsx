@@ -7,6 +7,7 @@ import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { Search, Edit2, Trash2, ChevronUp, ChevronDown, ArrowUpDown, Users, X, RefreshCw, UserPlus, Lock, Share2, Database, Plus } from "lucide-react";
 import { RowsSkeleton } from "../components/Skeletons";
+import AccountMenu from "../components/AccountMenu";
 import LanguageSelector from "../components/LanguageSelector";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -2647,6 +2648,7 @@ export default function GroupsPage() {
               </div>
             )}
           </div>
+          <AccountMenu />
         </div>
       </header>
 
