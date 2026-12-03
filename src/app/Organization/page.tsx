@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { Search, Edit2, Trash2, ChevronUp, ChevronDown, ArrowUpDown } from "lucide-react";
-import Spinner from "../components/Spinner";
+import { RowsSkeleton } from "../components/Skeletons";
 import LanguageSelector from "../components/LanguageSelector";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -786,7 +786,7 @@ export default function OrganizationPage() {
 
       <div style={s.card}>
         {loading ? (
-          <div style={s.empty}><Spinner /></div>
+          <RowsSkeleton rows={5} cols={4} />
         ) : !ownerUserId ? (
           <div style={s.empty}>
             <p style={{ color: "#94a3b8", fontSize: 14 }}>Please log in to view your organization.</p>
@@ -887,7 +887,7 @@ export default function OrganizationPage() {
 
           <div style={s.card}>
             {membersLoading ? (
-              <div style={s.empty}><Spinner /></div>
+              <RowsSkeleton rows={5} cols={4} />
             ) : members.length === 0 ? (
               <div style={s.empty}>
                 <span style={{ fontSize: 40 }}>👥</span>

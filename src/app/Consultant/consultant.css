@@ -158,35 +158,79 @@
 
 .consultant-card {
   background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.07);
-  padding: 28px 32px;
+  border: 2px solid #e5e7eb;
+  border-radius: 16px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  padding: 24px 28px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  text-align: center;
   cursor: pointer;
-  transition: transform 0.25s, box-shadow 0.25s;
-  min-width: 180px;
+  width: 380px;
+  max-width: 100%;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  outline: none;
 }
 
-.consultant-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 28px rgba(0,0,0,0.12);
+/* Hover / keyboard focus: zoom in, blue outline, "Open panel" appears */
+.consultant-card:hover,
+.consultant-card:focus-visible {
+  transform: scale(1.03);
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 4px rgba(147, 197, 253, 0.25), 0 18px 40px rgba(37, 99, 235, 0.14);
 }
 
 .consultant-card-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
   color: #1d4ed8;
-  margin-bottom: 16px;
-  text-align: center;
+  margin-bottom: 14px;
 }
 
 .consultant-card-icon {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.consultant-card-icon svg { width: 68px; height: 68px; }
+
+.consultant-card-desc {
+  margin-top: 14px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #4b5563;
+  max-width: 310px;
+}
+
+.consultant-card-open {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.consultant-card:hover .consultant-card-open,
+.consultant-card:focus-visible .consultant-card-open {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Touch screens have no hover — keep "Open panel" visible there */
+@media (hover: none) {
+  .consultant-card-open { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .consultant-card, .consultant-card-open { transition: none; }
+  .consultant-card:hover, .consultant-card:focus-visible { transform: none; }
 }
 
 /* ── Mobile menu button ── */
@@ -232,7 +276,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 2px solid #1d4ed8;
 }
@@ -252,7 +296,7 @@
 }
 
 .mobile-user-info {
-  margin-bottom: 20px;
+  margin-bottom: 14px;
   padding: 12px;
   background: #f3f4f6;
   border-radius: 8px;
@@ -268,7 +312,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 
 .mobile-nav-link {
@@ -310,7 +354,9 @@
   .consultant-main { padding: 24px 12px; }
   .consultant-main-logo { width: 200px; }
   .consultant-cards-container { gap: 16px; }
-  .consultant-card { padding: 20px 24px; min-width: 140px; }
+  .consultant-card { padding: 20px 20px 18px; }
+  .consultant-card-title { font-size: 18px; }
+  .consultant-card-desc, .consultant-card-open { font-size: 14px; }
 }
 
 @media screen and (max-width: 480px) {

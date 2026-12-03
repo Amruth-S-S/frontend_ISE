@@ -16,6 +16,7 @@ import {
   Coins,
 } from "lucide-react";
 import CurrencySettings from "./CurrencySetting";
+import { TableSkeleton, RowsSkeleton } from "./Skeletons";
 
 interface FieldData {
   id: number;
@@ -1057,10 +1058,10 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
     return (
       <div
         onClick={() => handleCellClick(row.id, field, value)}
-        className="w-full px-2 py-1 min-h-[28px] cursor-text hover:bg-blue-50 border border-transparent hover:border-blue-200 rounded transition-colors"
+        className="w-full px-2 py-1.5 min-h-[34px] cursor-text hover:bg-blue-50 border border-transparent hover:border-blue-200 rounded-md transition-colors"
       >
         <span
-          className={`text-sm block w-full overflow-hidden text-ellipsis whitespace-nowrap ${
+          className={`text-base block w-full overflow-hidden text-ellipsis whitespace-nowrap ${
             value ? "text-gray-800" : "text-gray-300 italic"
           }`}
           title={value || ""}
@@ -1104,9 +1105,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
 
         {/* ── Organization list (read-only) ── */}
         {orgLoading ? (
-          <div className="flex justify-center items-center py-3">
-            <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
-          </div>
+          <TableSkeleton rows={1} cols={6} />
         ) : org ? (
           <div>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 px-0.5">Organization</h3>
@@ -1157,20 +1156,20 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
 
         {/* ── Header ── */}
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
-              <Database className="w-5 h-5 text-blue-600" />
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+              <Database className="w-6 h-6 text-blue-600" />
             </div>
-            <div>
-              <h2 className="text-base font-bold text-gray-800">Master Data</h2>
-              <p className="text-xs text-gray-500">Custom master data tables for this board</p>
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold text-slate-800">Master Data</h2>
+              <p className="text-sm text-slate-500 truncate" title="Custom master data tables for this board">Custom master data tables for this board</p>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-nowrap flex-shrink-0">
             <button
               onClick={() => setShowCurrencySettings(true)}
               disabled={!boardId}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full whitespace-nowrap text-sm font-semibold transition-colors bg-white border border-gray-200 text-slate-800 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
               title={!boardId ? "Select a board first" : undefined}
             >
               <Coins className="w-4 h-4" />
@@ -1179,7 +1178,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
             {canManageOrgLogo && (
               <button
                 onClick={() => setShowLogoModal(true)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-800"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full whitespace-nowrap text-sm font-semibold transition-colors bg-blue-50 border border-blue-100 text-blue-700 hover:bg-blue-100"
               >
                 <Upload className="w-4 h-4" />
                 Upload Logo
@@ -1188,15 +1187,23 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
             <button
               onClick={() => !isViewer && openCreateModal()}
               disabled={isViewer || !boardId || !loggedInUserId || tables.length > 0}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors ${
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-full whitespace-nowrap text-sm font-semibold transition-colors ${
                 isViewer || !boardId || !loggedInUserId || tables.length > 0
-                  ? "bg-gray-200 text-gray-400 cursor-not-allowed"
+                  ? "bg-gray-100 text-gray-400 cursor-not-allowed"
                   : "bg-blue-600 text-white hover:bg-blue-700"
               }`}
               title={isViewer ? "View only" : tables.length > 0 ? "Delete the existing table to create a new one" : undefined}
             >
               <Plus className="w-4 h-4" />
               {!boardId ? "Select Board First" : "Create Master Data"}
+            </button>
+            <button
+              onClick={fetchTables}
+              disabled={!boardId || tablesLoading}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full whitespace-nowrap text-sm font-semibold transition-colors bg-white border border-gray-200 text-slate-800 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className={`w-4 h-4 ${tablesLoading ? "animate-spin" : ""}`} />
+              Refresh
             </button>
           </div>
         </div>
@@ -1243,26 +1250,24 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
         {/* ── Tables list ── */}
         <div>
           {tablesLoading ? (
-          <div className="flex justify-center items-center py-4">
-            <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
-          </div>
+          <TableSkeleton rows={3} cols={3} />
         ) : (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-visible">
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
             <table className="min-w-full table-fixed">
               <colgroup>
                 <col style={{ width: "35%" }} />
                 <col style={{ width: "50%" }} />
                 <col style={{ width: "15%" }} />
               </colgroup>
-              <thead className="bg-gray-50 border-b border-gray-200">
+              <thead className="bg-blue-500">
                 <tr>
-                  <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">
+                  <th className="px-5 py-3.5 text-left text-sm font-bold text-white uppercase tracking-wide">
                     Table Name
                   </th>
-                  <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">
+                  <th className="px-5 py-3.5 text-left text-sm font-bold text-white uppercase tracking-wide">
                     Table Description
                   </th>
-                  <th className="px-3 py-2.5 text-center text-xs font-semibold text-gray-600 uppercase">
+                  <th className="px-5 py-3.5 text-center text-sm font-bold text-white uppercase tracking-wide">
                     Actions
                   </th>
                 </tr>
@@ -1272,7 +1277,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                   <tr>
                     <td
                       colSpan={3}
-                      className="px-2 py-2 text-center text-xs text-gray-400"
+                      className="px-5 py-8 text-center text-sm text-slate-400"
                     >
                       {!boardId
                         ? "Please select a board to manage master data tables."
@@ -1284,7 +1289,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                     <React.Fragment key={table.id}>
                       {/* ── Table row ── */}
                       <tr className="hover:bg-gray-50 transition-colors">
-                        <td className="px-3 py-2">
+                        <td className="px-5 py-4">
                           {editingTableId === table.id ? (
                             <input
                               type="text"
@@ -1293,12 +1298,12 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                               className="w-full px-2 py-1.5 border border-blue-400 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
                             />
                           ) : (
-                            <span className="text-xs font-semibold text-gray-800">
+                            <span className="text-sm font-semibold text-slate-800">
                               {table.table_name}
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-5 py-4">
                           {editingTableId === table.id ? (
                             <input
                               type="text"
@@ -1307,13 +1312,13 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                               className="w-full px-2 py-1.5 border border-blue-400 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
                             />
                           ) : (
-                            <span className="text-xs text-gray-600">
+                            <span className="text-sm text-slate-600">
                               {table.description}
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center justify-center gap-1">
+                        <td className="px-5 py-4">
+                          <div className="flex items-center justify-center gap-2">
                             {editingTableId === table.id ? (
                               <>
                                 <button
@@ -1344,7 +1349,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                   className={`p-1 rounded ${isViewer ? 'text-blue-200 cursor-not-allowed opacity-40' : 'text-blue-500 hover:text-blue-700 hover:bg-blue-50'}`}
                                   title={isViewer ? "View only" : "Edit table"}
                                 >
-                                  <Edit2 className="h-3.5 w-3.5" />
+                                  <Edit2 className="h-4 w-4" />
                                 </button>
                                 <button
                                   onClick={() => !isViewer && deleteTable(table.id, table.table_name)}
@@ -1352,7 +1357,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                   className={`p-1 rounded ${isViewer ? 'text-red-200 cursor-not-allowed opacity-40' : 'text-red-400 hover:text-red-600 hover:bg-red-50'}`}
                                   title={isViewer ? "View only" : "Delete table"}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
                                 <button
                                   onClick={() => toggleExpanded(table.id)}
@@ -1360,9 +1365,9 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                   title="View fields"
                                 >
                                   {expandedTableId === table.id ? (
-                                    <ChevronUp className="h-3.5 w-3.5" />
+                                    <ChevronUp className="h-4 w-4" />
                                   ) : (
-                                    <ChevronDown className="h-3.5 w-3.5" />
+                                    <ChevronDown className="h-4 w-4" />
                                   )}
                                 </button>
                               </>
@@ -1376,7 +1381,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                         <tr>
                           <td
                             colSpan={3}
-                            className="p-0 bg-gray-50 border-t border-gray-200"
+                            className="p-0 bg-slate-50/60 border-t border-gray-200"
                           >
                             <div style={{ width: "100%", overflowX: "auto" }}>
                               <div style={{ minWidth: "600px" }}>
@@ -1410,7 +1415,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                 )}
 
                                 {/* Upload dataset */}
-                                <div className="mx-3 mb-2 mt-1">
+                                <div className="mx-5 my-3">
                                   {uploadingFor === table.id ? (
                                     <div className="border border-blue-200 rounded bg-blue-50 p-2">
                                       <div className="flex items-center justify-between mb-1">
@@ -1523,9 +1528,9 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                         setDatasetFile(null);
                                       }}
                                       disabled={isViewer}
-                                      className={`px-4 py-2 rounded-md text-xs font-medium flex items-center gap-1.5 shadow-sm ${isViewer ? 'bg-gray-50 border border-gray-200 text-gray-300 cursor-not-allowed opacity-40' : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'}`}
+                                      className={`px-5 py-2.5 rounded-lg text-sm font-medium flex items-center gap-2 shadow-sm ${isViewer ? 'bg-gray-50 border border-gray-200 text-gray-300 cursor-not-allowed opacity-40' : 'bg-white border border-gray-200 text-slate-700 hover:bg-gray-50 hover:border-gray-300'}`}
                                     >
-                                      <Upload className="h-3.5 w-3.5" />
+                                      <Upload className="h-4 w-4" />
                                       {table.has_uploaded_file
                                         ? "Re-upload Dataset"
                                         : "Upload Dataset"}
@@ -1534,11 +1539,11 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                 </div>
 
                                 {/* Fields toolbar */}
-                                <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-b border-gray-200 bg-white">
-                                  <span className="text-xs font-semibold text-gray-700">
+                                <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200">
+                                  <span className="text-sm font-semibold text-slate-700">
                                     Manage Fields
                                     {fieldsMap[table.id] && (
-                                      <span className="ml-2 text-xs font-normal text-gray-400">
+                                      <span className="ml-2 text-sm font-normal text-slate-400">
                                         ({fieldsMap[table.id].length} fields)
                                       </span>
                                     )}
@@ -1547,25 +1552,22 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                     <button
                                       onClick={() => !isViewer && addFieldRow(table.id)}
                                       disabled={isViewer || savingField}
-                                      className={`px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1 shadow-sm ${isViewer ? 'bg-gray-300 text-gray-400 cursor-not-allowed opacity-40' : 'bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50'}`}
+                                      className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm ${isViewer ? 'bg-gray-300 text-gray-400 cursor-not-allowed opacity-40' : 'bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50'}`}
                                     >
-                                      <Plus className="h-3 w-3" /> Add new field
+                                      <Plus className="h-4 w-4" /> Add new field
                                     </button>
                                     <button
                                       onClick={() => fetchFields(table.id)}
-                                      className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded text-xs font-medium hover:bg-gray-200 flex items-center gap-1 shadow-sm"
+                                      className="px-4 py-2 bg-gray-100 text-slate-600 rounded-lg text-sm font-medium hover:bg-gray-200 flex items-center gap-1.5"
                                     >
-                                      <RefreshCw className="h-3 w-3" /> Refresh
+                                      <RefreshCw className="h-4 w-4" /> Refresh
                                     </button>
                                   </div>
                                 </div>
 
                                 {/* ── Fields table with IIFE for pagination vars ── */}
                                 {fieldsLoading[table.id] ? (
-                                  <div className="flex items-center justify-center py-2 gap-1 text-gray-500 text-xs">
-                                    <Loader2 className="h-3 w-3 animate-spin text-blue-500" />
-                                    <span>Loading fields…</span>
-                                  </div>
+                                  <div className="px-5 pb-3"><RowsSkeleton rows={3} cols={6} /></div>
                                 ) : (
                                   (() => {
                                     const allFields = fieldsMap[table.id] || [];
@@ -1580,10 +1582,10 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                     );
 
                                     return (
-                                      <div>
-                                        <div className="overflow-x-auto">
+                                      <div className="px-5 pb-3">
+                                        <div className="overflow-x-auto bg-white rounded-xl border border-gray-200 shadow-sm">
                                           <table
-                                            className="w-full border border-gray-300"
+                                            className="w-full"
                                             style={{
                                               width: "100%",
                                               borderCollapse: "collapse",
@@ -1591,45 +1593,45 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                             }}
                                           >
                                             <thead>
-                                              <tr className="bg-gray-100">
+                                              <tr className="bg-blue-500">
                                                 <th
                                                   style={{ width: "20%" }}
-                                                  className="px-2 py-2 text-left text-xs font-semibold text-gray-600 uppercase border-r border-gray-300 border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-left text-sm font-bold text-white uppercase"
                                                 >
                                                   FIELD NAME
                                                 </th>
 
                                                 <th
                                                   style={{ width: "32%" }}
-                                                  className="px-2 py-2 text-left text-xs font-semibold text-gray-600 uppercase border-r border-gray-300 border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-left text-sm font-bold text-white uppercase"
                                                 >
                                                   DESCRIPTION
                                                 </th>
 
                                                 <th
                                                   style={{ width: "10%" }}
-                                                  className="px-2 py-2 text-left text-xs font-semibold text-gray-600 uppercase border-r border-gray-300 border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-left text-sm font-bold text-white uppercase"
                                                 >
                                                   TYPE
                                                 </th>
 
                                                 <th
                                                   style={{ width: "10%" }}
-                                                  className="px-2 py-2 text-left text-xs font-semibold text-gray-600 uppercase border-r border-gray-300 border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-left text-sm font-bold text-white uppercase"
                                                 >
                                                   LEN
                                                 </th>
 
                                                 <th
                                                   style={{ width: "32%" }}
-                                                  className="px-2 py-2 text-left text-xs font-semibold text-gray-600 uppercase border-r border-gray-300 border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-left text-sm font-bold text-white uppercase"
                                                 >
                                                   VALUE
                                                 </th>
 
                                                 <th
                                                   style={{ width: "10%" }}
-                                                  className="px-2 py-2 text-center text-xs font-semibold text-gray-600 uppercase border-b border-gray-300"
+                                                  className="px-4 py-3.5 text-center text-sm font-bold text-white uppercase"
                                                 >
                                                   ACTIONS
                                                 </th>
@@ -1652,7 +1654,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                       width: "20%",
                                                       overflow: "hidden",
                                                     }}
-                                                    className="px-1 py-1 border-r border-gray-300 border-b border-gray-200"
+                                                    className="px-3 py-3 border-b border-gray-100"
                                                   >
                                                     {renderCell(
                                                       table.id,
@@ -1667,7 +1669,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                       width: "32%",
                                                       overflow: "hidden",
                                                     }}
-                                                    className="px-1 py-1 border-r border-gray-300 border-b border-gray-200"
+                                                    className="px-3 py-3 border-b border-gray-100"
                                                   >
                                                     {renderCell(
                                                       table.id,
@@ -1682,7 +1684,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                       width: "12%",
                                                       overflow: "hidden",
                                                     }}
-                                                    className="px-1 py-1 border-r border-gray-300 border-b border-gray-200"
+                                                    className="px-3 py-3 border-b border-gray-100"
                                                   >
                                                     {renderCell(
                                                       table.id,
@@ -1697,7 +1699,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                       width: "8%",
                                                       overflow: "hidden",
                                                     }}
-                                                    className="px-1 py-1 border-r border-gray-300 border-b border-gray-200"
+                                                    className="px-3 py-3 border-b border-gray-100"
                                                   >
                                                     {renderCell(
                                                       table.id,
@@ -1712,7 +1714,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                       width: "20%",
                                                       overflow: "hidden",
                                                     }}
-                                                    className="px-1 py-1 border-r border-gray-300 border-b border-gray-200"
+                                                    className="px-3 py-3 border-b border-gray-100"
                                                   >
                                                     {renderCell(
                                                       table.id,
@@ -1726,9 +1728,9 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                     style={{
                                                       width: "10%",
                                                     }}
-                                                    className="px-1 py-1 text-center border-b border-gray-200"
+                                                    className="px-3 py-3 text-center border-b border-gray-100"
                                                   >
-                                                    <div className="flex items-center justify-center gap-1">
+                                                    <div className="flex items-center justify-center gap-2">
                                                       <button
                                                         onClick={() =>
                                                           addFieldRow(table.id)
@@ -1737,7 +1739,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                         className="text-blue-500 hover:text-blue-700 p-1 rounded hover:bg-blue-50"
                                                         title="Add row"
                                                       >
-                                                        <Plus className="h-3 w-3" />
+                                                        <Plus className="h-4 w-4" />
                                                       </button>
 
                                                       <button
@@ -1763,7 +1765,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                             : "Save field"
                                                         }
                                                       >
-                                                        <Save className="h-3 w-3" />
+                                                        <Save className="h-4 w-4" />
                                                       </button>
 
                                                       <button
@@ -1776,7 +1778,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                         className="text-red-400 hover:text-red-600 p-1 rounded hover:bg-red-50"
                                                         title="Delete field"
                                                       >
-                                                        <Trash2 className="h-3 w-3" />
+                                                        <Trash2 className="h-4 w-4" />
                                                       </button>
                                                     </div>
                                                   </td>
@@ -1787,9 +1789,9 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                                 <tr>
                                                   <td
                                                     colSpan={6}
-                                                    className="px-2 py-1 text-center border-b border-gray-200"
+                                                    className="px-4 py-6 text-center"
                                                   >
-                                                    <p className="text-gray-400 text-xs">
+                                                    <p className="text-slate-400 text-sm">
                                                       No fields yet.
                                                     </p>
                                                   </td>
@@ -1801,7 +1803,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
 
                                         {/* Pagination */}
                                         {totalPages > 1 && (
-                                          <div className="px-3 py-2 border-t border-gray-200 bg-white flex items-center justify-between">
+                                          <div className="pt-3 flex items-center justify-between">
                                             <span className="text-xs text-gray-500">
                                               Showing{" "}
                                               {(currentPage - 1) *
@@ -1925,7 +1927,7 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
                                           </div>
                                         )}
 
-                                        <div className="px-3 py-2 border-t border-gray-200 bg-white text-xs text-gray-400 text-right">
+                                        <div className="pt-3 text-sm text-slate-400 text-right">
                                           Click cell to edit · Enter to save · Esc to cancel
                                         </div>
                                       </div>

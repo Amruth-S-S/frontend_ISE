@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { Search, Edit2, Trash2, ChevronUp, ChevronDown, ArrowUpDown, Users, X, RefreshCw, UserPlus, Lock, Share2, Database, Plus } from "lucide-react";
-import Spinner from "../components/Spinner";
+import { RowsSkeleton } from "../components/Skeletons";
 import LanguageSelector from "../components/LanguageSelector";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -1166,7 +1166,7 @@ function SharedBoardsPanel({
           )}
 
           {loading ? (
-            <div style={sb.empty}><Spinner /></div>
+            <RowsSkeleton rows={5} cols={4} />
           ) : activeTab === "mainboard" ? (
             sharedMainBoards.length === 0 ? (
               <div style={sb.empty}>
@@ -1886,7 +1886,7 @@ function GroupAccessPanel({
               </button>
             </div>
             {loadingGroupShares ? (
-              <div style={s.empty}><Spinner /></div>
+              <RowsSkeleton rows={5} cols={4} />
             ) : groupShareMainBoards.length === 0 ? (
               <div style={{ ...s.empty, padding: "8px 20px" }}>
                 <p style={{ color: "#94a3b8", fontSize: 13 }}>No main boards shared with this role yet.</p>
@@ -1950,7 +1950,7 @@ function GroupAccessPanel({
               </button>
             </div>
             {loadingGroupShares ? (
-              <div style={s.empty}><Spinner /></div>
+              <RowsSkeleton rows={5} cols={4} />
             ) : groupShareBoards.length === 0 ? (
               <div style={{ ...s.empty, padding: "8px 20px" }}>
                 <p style={{ color: "#94a3b8", fontSize: 13 }}>No boards shared with this role yet.</p>
@@ -2000,7 +2000,7 @@ function GroupAccessPanel({
       {accessSubTab === "mainboard" && selectedMainBoard && (
         <div style={gm.tableScroll}>
           {loadingMainBoardShares ? (
-            <div style={s.empty}><Spinner /></div>
+            <RowsSkeleton rows={5} cols={4} />
           ) : mainBoardShares.length === 0 ? (
             <div style={s.empty}>
               <span style={{ fontSize: 32 }}>🔒</span>
@@ -2331,7 +2331,7 @@ function GroupMembersModal({
               {/* Members table */}
               <div style={gm.tableScroll}>
                 {membersLoading ? (
-                  <div style={s.empty}><Spinner /></div>
+                  <RowsSkeleton rows={5} cols={4} />
                 ) : members.length === 0 ? (
                   <div style={s.empty}>
                     <span style={{ fontSize: 32 }}>👥</span>
@@ -2444,7 +2444,7 @@ function GroupMembersModal({
               )}
 
               {pgTablesLoading ? (
-                <div style={s.empty}><Spinner /></div>
+                <RowsSkeleton rows={5} cols={4} />
               ) : pgTables.length === 0 ? (
                 <div style={s.empty}>
                   <Database size={32} style={{ color: "#cbd5e1", marginBottom: 8 }} />
@@ -2742,7 +2742,7 @@ export default function GroupsPage() {
 
       <div style={s.card}>
         {orgLoading || groupsLoading ? (
-          <div style={s.empty}><Spinner /></div>
+          <RowsSkeleton rows={5} cols={4} />
         ) : !userId ? (
           <div style={s.empty}>
             <p style={{ color: "#94a3b8", fontSize: 14 }}>Please log in to view groups.</p>

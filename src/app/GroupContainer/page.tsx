@@ -20,7 +20,7 @@ import React from "react";
 import { saveAs } from 'file-saver';
 import * as XLSX from 'xlsx';
 // import { useDropzone } from "react-dropzone";
-import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, MessageCircle, Users, Settings, LogOut, Eye, EyeOff, X, User as UserIcon } from 'lucide-react';
+import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, MessageCircle, Users, Settings, LogOut, Eye, EyeOff, X, User as UserIcon, Table2, FileText, FolderOpen, Layers, Filter, ReceiptText, ChartColumn, Search, Play, Pencil, Trash2, RefreshCw, WandSparkles, FileUp, FileSpreadsheet, Maximize2, ArrowDown, ChevronLeft, ChevronRight, FileScan } from 'lucide-react';
 import { Pie, Bar, Line } from "react-chartjs-2";
 import { MdArrowDropDown, MdArrowDropUp } from 'react-icons/md';
 import {
@@ -33,9 +33,13 @@ import {
   LineElement,
   Tooltip,
   Legend,
+  Filler,
+  type Plugin,
   // ChartData,
 } from "chart.js";
-import Spinner from "../components/Spinner";
+import { CardGridSkeleton, RowsSkeleton, ChipsSkeleton, ResultSkeleton } from "../components/Skeletons";
+import RunningPrompt from "../components/RunningPrompt";
+import DocumentExtraction from "../components/DocumentExtraction";
 import { FiMic, FiSave } from "react-icons/fi";
 import { toast } from "react-toastify";
 import styles from "../CXO/CXO.module.css";
@@ -51,6 +55,56 @@ import dynamic from "next/dynamic";
 const ReportComponent = dynamic(() => import("../components/ReportComponent"), { ssr: false });
 const LiveData = dynamic(() => import("../components/LiveData"), { ssr: false });
 
+
+
+// Compact number for on-chart labels: 4.8M, 12.5K, 1,250, 0.71
+const formatChartValue = (v: number) =>
+  Math.abs(v) >= 10000
+    ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(v)
+    : Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2);
+
+// Draws values above bars / line points and percentages inside pie slices
+const valueLabelPlugin: Plugin = {
+  id: 'valueLabels',
+  afterDatasetsDraw(chart) {
+    const { ctx } = chart;
+    const type = (chart.config as { type?: string }).type;
+    ctx.save();
+    chart.data.datasets.forEach((dataset, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden) return;
+      const values = dataset.data as (number | null)[];
+      if (type === 'pie' || type === 'doughnut') {
+        const total = values.reduce<number>((acc, v) => acc + (Number(v) || 0), 0);
+        if (!total) return;
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        meta.data.forEach((el, i) => {
+          const pct = ((Number(values[i]) || 0) / total) * 100;
+          if (pct < 4) return; // too thin to fit a label
+          const { x, y } = el.tooltipPosition(false);
+          ctx.fillText(`${Math.round(pct)}%`, x, y);
+        });
+        return;
+      }
+      if (meta.data.length > 15) return; // too crowded to label every point
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      meta.data.forEach((el, i) => {
+        const v = values[i];
+        if (v == null || isNaN(Number(v))) return;
+        const { x, y } = el.tooltipPosition(false);
+        ctx.fillText(formatChartValue(Number(v)), x, y - 6);
+      });
+    });
+    ctx.restore();
+  },
+};
+
 ChartJS.register(
   ArcElement,
   BarElement,
@@ -59,7 +113,9 @@ ChartJS.register(
   PointElement,
   LineElement,
   Tooltip,
-  Legend
+  Legend,
+  Filler,
+  valueLabelPlugin
 );
 
 type Prompt = {
@@ -164,6 +220,14 @@ type DocumentationItem = {
   columns: DocumentationColumn[];
 };
 
+const PROMPT_HEADER_PREFIX = "Header: ";
+const PROMPT_OUTPUT_PREFIX = "Output: ";
+// Comments the app writes for itself (header, output badges) — hidden from the Comments list
+const isInternalComment = (c: { comment_text?: string }) =>
+  !!c.comment_text && (c.comment_text.startsWith(PROMPT_HEADER_PREFIX) || c.comment_text.startsWith(PROMPT_OUTPUT_PREFIX));
+const PROMPT_HEADER_MAX = 100;
+const PROMPT_TEXT_MAX = 500;
+
 interface PromptComment {
   id: number;           // ✅ 'id' not 'comment_id'
   comment_text: string;
@@ -210,13 +274,34 @@ function GroupContainerPage() {
   filteredVersion: string | null;
 }>>({});
   const [promptOutputTypes, setPromptOutputTypes] = useState<Record<string, string>>({});
+
+  // Keep the C / T / M output badges across reloads (per board)
+  useEffect(() => {
+    if (!boardId) return;
+    try {
+      const stored = localStorage.getItem(`prompt_output_types_${boardId}`);
+      setPromptOutputTypes(stored ? JSON.parse(stored) : {});
+    } catch {
+      setPromptOutputTypes({});
+    }
+  }, [boardId]);
+
+  useEffect(() => {
+    if (!boardId || Object.keys(promptOutputTypes).length === 0) return;
+    try {
+      const key = `prompt_output_types_${boardId}`;
+      const stored = JSON.parse(localStorage.getItem(key) || '{}');
+      localStorage.setItem(key, JSON.stringify({ ...stored, ...promptOutputTypes }));
+    } catch { /* storage unavailable */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptOutputTypes]);
   const [isDropdownOpenn, setIsDropdownOpenn] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   // Map of prompt id → translated prompt_text (for current language)
   const [translatedTexts, setTranslatedTexts] = useState<Record<string, string>>({});
   // Map of prompt id → translated prompt_title (for current language)
   const [translatedTitles, setTranslatedTitles] = useState<Record<string, string>>({});
-  const [, setLoading] = useState(false);
+  const [docLoading, setLoading] = useState(false);
   const [, setShowCharts] = useState(false);
   type TableRow = {
     approval_status: 'pending' | 'approved' | 'rejected';
@@ -237,6 +322,9 @@ function GroupContainerPage() {
   // const loggedInUserEmail = localStorage.getItem('loggedInUserEmail');
   // const [data, setData] = useState([]);
   const [newPromptName, setNewPromptName] = useState("");
+  const [promptHeader, setPromptHeader] = useState("");
+  const [resultPromptHeader, setResultPromptHeader] = useState(""); // header shown in the Run result window
+  const [expandedResultChart, setExpandedResultChart] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);
   // const [loadingManageTables, setLoadingManageTables] = useState(false);
   // const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -258,6 +346,10 @@ function GroupContainerPage() {
   const [translatedResultMessages, setTranslatedResultMessages] = useState<string[]>([]);
   const [translatedPromptDisplay, setTranslatedPromptDisplay] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isRunningPrompt, setIsRunningPrompt] = useState(false); // a prompt is executing (drives the RunningPrompt card)
+  // Lets the Stop button on the RunningPrompt card cancel the in-flight run request
+  const runAbortRef = useRef<AbortController | null>(null);
+  const handleStopRun = () => { runAbortRef.current?.abort(); };
   const [tableSortCol, setTableSortCol] = useState<number | null>(null);
   const [tableSortDir, setTableSortDir] = useState<'asc' | 'desc'>('asc');
   const [resultTableSearch, setResultTableSearch] = useState('');
@@ -267,6 +359,8 @@ function GroupContainerPage() {
   const [hasReprompted, setHasReprompted] = useState(false);
   const [showPopup, setShowPopup] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [showImportExportModal, setShowImportExportModal] = useState(false);
+  const [promptsReloadKey, setPromptsReloadKey] = useState(0); // bump to re-fetch prompts (Refresh button)
   const promptEnRef = useRef(''); // English original — always sent to API
   const [translatedPromptInput, setTranslatedPromptInput] = useState('');
   const isApplyingTranslation = useRef(false);
@@ -1727,6 +1821,8 @@ useEffect(() => {
   //view prompt button
   const handlePromptClick = (prompt: Prompt) => {
     setNewPromptName(prompt.prompt_text);
+    promptEnRef.current = prompt.prompt_text;
+    setPromptHeader(getPromptHeader(String(prompt.id)));
     setShowPromptsModal(false);
     if (textareaRef.current) {
       textareaRef.current.focus();
@@ -1959,6 +2055,96 @@ useEffect(() => {
     }
   };
 
+  // Prompt headers are stored as a prompt comment prefixed with "Header: "
+  const findHeaderComment = (promptId: string): PromptComment | undefined =>
+    (commentsMap[promptId] || []).find(c => c.comment_text?.startsWith(PROMPT_HEADER_PREFIX));
+
+  const getPromptHeader = (promptId: string): string =>
+    findHeaderComment(promptId)?.comment_text.slice(PROMPT_HEADER_PREFIX.length) || '';
+
+  // C / T / M output badges are stored server-side as a prompt comment ("Output: CT")
+  // so they survive logout, another browser, or cleared storage.
+  const outputSyncInFlight = useRef<Set<string>>(new Set());
+
+  // Read them back whenever comments load
+  useEffect(() => {
+    const fromComments: Record<string, string> = {};
+    Object.entries(commentsMap).forEach(([id, list]) => {
+      const hit = (list || []).find(c => c.comment_text?.startsWith(PROMPT_OUTPUT_PREFIX));
+      if (hit) fromComments[id] = hit.comment_text.slice(PROMPT_OUTPUT_PREFIX.length);
+    });
+    if (Object.keys(fromComments).length === 0) return;
+    setPromptOutputTypes(prev => {
+      const next = { ...fromComments, ...prev };
+      return Object.keys(next).every(k => next[k] === prev[k]) && Object.keys(prev).length === Object.keys(next).length ? prev : next;
+    });
+  }, [commentsMap]);
+
+  // Write new / changed badges for this board's prompts once their comments are loaded
+  useEffect(() => {
+    prompts.forEach(async (p) => {
+      const id = String(p.id);
+      const ot = promptOutputTypes[id];
+      const list = commentsMap[id];
+      if (!ot || list === undefined || outputSyncInFlight.current.has(id)) return;
+      const existing = list.find(c => c.comment_text?.startsWith(PROMPT_OUTPUT_PREFIX));
+      const text = PROMPT_OUTPUT_PREFIX + ot;
+      if (existing?.comment_text === text) return;
+      outputSyncInFlight.current.add(id);
+      try {
+        const response = await fetch(
+          existing
+            ? `${API_BASE_URL}/main-boards/boards/prompts/comments/${existing.id}?comment_text=${encodeURIComponent(text)}`
+            : `${API_BASE_URL}/main-boards/boards/prompts/${id}/comments?comment_text=${encodeURIComponent(text)}`,
+          { method: existing ? "PUT" : "POST", headers: { "Content-Type": "application/json", "X-API-Key": EXCEL_API_KEY } }
+        );
+        if (!response.ok) return;
+        const data = await response.json();
+        const saved: PromptComment = data.comment ?? data;
+        setCommentsMap(prev => ({
+          ...prev,
+          [id]: existing
+            ? (prev[id] || []).map(c => c.id === existing.id ? saved : c)
+            : [saved, ...(prev[id] || [])]
+        }));
+      } catch { /* badge stays in local storage */ }
+      finally { outputSyncInFlight.current.delete(id); }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptOutputTypes, commentsMap, prompts]);
+
+  const savePromptHeaderComment = async (promptId: string, header: string) => {
+    const existing = findHeaderComment(promptId);
+    const text = PROMPT_HEADER_PREFIX + header;
+    if (existing?.comment_text === text) return;
+    try {
+      const response = await fetch(
+        existing
+          ? `${API_BASE_URL}/main-boards/boards/prompts/comments/${existing.id}?comment_text=${encodeURIComponent(text)}`
+          : `${API_BASE_URL}/main-boards/boards/prompts/${promptId}/comments?comment_text=${encodeURIComponent(text)}`,
+        {
+          method: existing ? "PUT" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": EXCEL_API_KEY,
+          },
+        }
+      );
+      if (!response.ok) throw new Error('Failed to save prompt header');
+      const data = await response.json();
+      const saved: PromptComment = data.comment ?? data;
+      setCommentsMap(prev => ({
+        ...prev,
+        [promptId]: existing
+          ? (prev[promptId] || []).map(c => c.id === existing.id ? saved : c)
+          : [saved, ...(prev[promptId] || [])]
+      }));
+    } catch (error) {
+      console.error('Error saving prompt header:', error);
+      toast.error("Prompt saved, but the header could not be saved.");
+    }
+  };
+
   // Close comment modal
   const handleCloseComment = () => {
     setIsCommentOpen(false);
@@ -1968,7 +2154,7 @@ useEffect(() => {
   // Get comments for current prompt
   const getCurrentPromptComments = (): PromptComment[] => {
     if (!currentPromptId) return [];
-    return commentsMap[currentPromptId] || [];
+    return (commentsMap[currentPromptId] || []).filter(c => !isInternalComment(c));
   };
 
 
@@ -2074,7 +2260,7 @@ useEffect(() => {
 
   // Get comment count for a specific prompt
   const getCommentCount = (promptId: string): number => {
-    return commentsMap[promptId]?.length || 0;
+    return (commentsMap[promptId] || []).filter(c => !isInternalComment(c)).length;
   };
 
 
@@ -2160,6 +2346,10 @@ useEffect(() => {
     };
   };
 
+  // Line charts get solid strokes + a light area fill (CHART_COLORS is pastel, made for bar/pie fills)
+  const LINE_BORDER_COLORS = ['#3B82F6', '#14B8A6', '#8B5CF6', '#F59E0B', '#EF4444'];
+  const LINE_FILL_COLORS = ['rgba(59,130,246,0.15)', 'rgba(20,184,166,0.15)', 'rgba(139,92,246,0.15)', 'rgba(245,158,11,0.15)', 'rgba(239,68,68,0.15)'];
+
   const getChartData = (chart: ChartData, type: 'bar' | 'line') => {
     const { values } = chart.data_format;
     // Backend sends `values` nested per category ([[..], [..]]) for true
@@ -2173,10 +2363,14 @@ useEffect(() => {
         data: isNested ? (values as number[][])[i] ?? [] : (values as number[]),
         backgroundColor: type === 'bar'
           ? chart.data_format.labels.map((_, idx) => CHART_COLORS[idx % CHART_COLORS.length])
-          : CHART_COLORS[i % CHART_COLORS.length],
-        borderColor: CHART_COLORS[i % CHART_COLORS.length],
+          : LINE_FILL_COLORS[i % LINE_FILL_COLORS.length],
+        borderColor: type === 'line' ? LINE_BORDER_COLORS[i % LINE_BORDER_COLORS.length] : CHART_COLORS[i % CHART_COLORS.length],
         borderWidth: 2,
-        fill: false,
+        pointBackgroundColor: type === 'line' ? LINE_BORDER_COLORS[i % LINE_BORDER_COLORS.length] : undefined,
+        pointBorderColor: type === 'line' ? '#fff' : undefined,
+        pointBorderWidth: type === 'line' ? 2 : undefined,
+        pointRadius: type === 'line' ? 4 : undefined,
+        fill: type === 'line', // soft coloured area under each line
         tension: 0.3,
       })),
     };
@@ -3384,20 +3578,20 @@ const SpeechRecognition =
 
 
     fetchPrompts();
-  }, [boardId]);
+  }, [boardId, promptsReloadKey]);
 
   const handleRunnPrompt = async (promptText: string, promptId?: string) => {
-    setIsLoading(true);
+    setIsLoading(true); setIsRunningPrompt(true);
 
     if (!promptText.trim()) {
       toast.error("Please enter a valid prompt.");
-      setIsLoading(false);
+      setIsLoading(false); setIsRunningPrompt(false);
       return null; // ✅ return null on early exit
     }
 
     if (!boardId) {
       toast.error("Board ID is required to run the prompt.");
-      setIsLoading(false);
+      setIsLoading(false); setIsRunningPrompt(false);
       return null;
     }
 
@@ -3408,6 +3602,7 @@ const SpeechRecognition =
       url.searchParams.append("user_name", "");
       url.searchParams.append("use_cache", "true");
 
+      runAbortRef.current = new AbortController();
       const response = await axios.post(url.href, {
         input_text: promptText,
         board_id: boardId,
@@ -3415,6 +3610,7 @@ const SpeechRecognition =
         use_cache: true,
       }, {
         headers: { "X-API-Key": EXCEL_API_KEY },
+        signal: runAbortRef.current?.signal,
       });
 
       if (response?.data) {
@@ -3447,6 +3643,7 @@ const SpeechRecognition =
       return null;
 
     } catch (error) {
+      if (axios.isCancel(error)) { toast.info("Prompt stopped."); return null; }
       if (axios.isAxiosError(error)) {
         toast.error(`Error: ${error.response?.data?.message || error.message}`);
       } else {
@@ -3454,7 +3651,7 @@ const SpeechRecognition =
       }
       return null;
     } finally {
-      setIsLoading(false);
+      setIsLoading(false); setIsRunningPrompt(false);
     }
   };
 
@@ -3462,6 +3659,7 @@ const SpeechRecognition =
     setLoadingPromptPlay(prompt.id);
     const promptText = prompt.prompt_text;
     setSelectedPrompt(promptText);
+    setResultPromptHeader(getPromptHeader(String(prompt.id)));
     setReturnTab(activeTab); // remember which tab triggered the play
 
     try {
@@ -3521,7 +3719,7 @@ const SpeechRecognition =
     //   return;
     // }
 
-    setIsLoading(true);
+    setIsLoading(true); setIsRunningPrompt(true);
     setIsRunClicked(true); // Set to true when Run is clicked
 
     // Use English original for API — never send translated text to backend
@@ -3531,14 +3729,14 @@ const SpeechRecognition =
     if (!apiPromptText) {
       console.error("Error: Prompt cannot be empty");
       toast.error("Please enter a valid prompt.");
-      setIsLoading(false);
+      setIsLoading(false); setIsRunningPrompt(false);
       return;
     }
 
     if (!boardId) {
       console.error("Error: Board ID is missing");
       toast.error("Board ID is required to run the prompt.");
-      setIsLoading(false);
+      setIsLoading(false); setIsRunningPrompt(false);
       return;
     }
 
@@ -3556,6 +3754,7 @@ const SpeechRecognition =
       // console.log("Making request to:", url.href);
 
       // Make the POST request with Axios
+      runAbortRef.current = new AbortController();
       const response = await axios.post(
         url.href,
         {
@@ -3568,6 +3767,7 @@ const SpeechRecognition =
           headers: {
             "X-API-Key": EXCEL_API_KEY
           },
+          signal: runAbortRef.current?.signal,
         }
       );
 
@@ -3620,6 +3820,7 @@ const SpeechRecognition =
         toast.error("No data was returned from the server.");
       }
     } catch (error: unknown) {
+      if (axios.isCancel(error)) { toast.info("Prompt stopped."); return; }
       // Handle errors based on error type
       if (axios.isAxiosError(error)) {
         console.error("Axios Error:", error.response?.data || error.message);
@@ -3635,7 +3836,7 @@ const SpeechRecognition =
         toast.error("An unknown error occurred. Please try again later.");
       }
     } finally {
-      setIsLoading(false); // Reset loading state after API call (success or error)
+      setIsLoading(false); setIsRunningPrompt(false); // Reset loading state after API call (success or error)
     }
   };
   // const closePopup = () => {
@@ -3770,6 +3971,7 @@ const SpeechRecognition =
   const handleEditPrompt = (prompt: Prompt) => {
     setEditPromptId(prompt.id);
     setNewPromptName(prompt.prompt_text);
+    setPromptHeader(getPromptHeader(String(prompt.id)));
     setIsModalOpen(true);
   };
 
@@ -3875,6 +4077,10 @@ const SpeechRecognition =
   };
 
   const handleSavePrompt = async () => {
+    if (!promptHeader.trim()) {
+      toast.error("Please add header to save");
+      return;
+    }
     setIsLoading(true); // Set loading to true when saving starts
     // Input validation
     if (!newPromptName.trim()) {
@@ -3983,11 +4189,15 @@ const SpeechRecognition =
         if (ot) setPromptOutputTypes(prev => ({ ...prev, [savedId]: ot }));
       }
 
+      // Header is saved through the prompt comments API
+      if (savedId) await savePromptHeaderComment(savedId, promptHeader.trim());
+
       toast.success(editPromptId ? "Prompt updated successfully!" : "Prompt saved successfully!");
 
       // Close modal and reset state
       setIsModalOpen(false);
       setNewPromptName("");
+      setPromptHeader("");
       setEditPromptId(null);
 
       // Redirect to "Manage Prompts" tab
@@ -4152,8 +4362,80 @@ const SpeechRecognition =
 
 
 
+  // ── Result chart cards (shared by the Run modal and the card Run result) ──
+  const resultChartTitle = (type: string) =>
+    type === 'pie' ? 'Pie Chart' : type === 'bar' ? 'Bar Chart' : type === 'line' ? 'Line Chart' : 'Chart';
+
+  const renderResultChartGraphic = (chart: ChartData, large = false) => {
+    const fontSize = large ? 13 : 11;
+    if (chart.chart_type === 'pie') {
+      return (
+        <Pie
+          data={getPieData(chart)}
+         
+          options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top', labels: { font: { size: fontSize }, boxWidth: 12 } } } }}
+        />
+      );
+    }
+    const options = {
+      maintainAspectRatio: false,
+      layout: { padding: { top: 22, left: 8, right: 8 } },
+      plugins: { legend: { display: true, position: 'top' as const, labels: { font: { size: fontSize }, boxWidth: 12 } } },
+      scales: {
+        y: { beginAtZero: true, ticks: { font: { size: fontSize } }, grid: { color: '#f0f0f0' } },
+        x: { ticks: { font: { size: large ? 12 : 10 }, maxRotation: 45, autoSkip: true }, grid: { display: false } },
+      },
+    };
+    if (chart.chart_type === 'bar') return <Bar data={getChartData(chart, 'bar')} options={options} />;
+    if (chart.chart_type === 'line') return <Line data={getChartData(chart, 'line')} options={options} />;
+    return null;
+  };
+
+  const renderResultChartInsights = (chart: ChartData, fill = false) =>
+    chart.insight && chart.insight.length > 0 ? (
+      <div className={`mt-3 px-4 py-3 bg-blue-50/70 rounded-xl border-l-4 border-blue-500 text-sm text-slate-700 ${fill ? 'flex-1' : ''}`}>
+        <p className="font-semibold mb-1">Insights:</p>
+        <ul className="list-disc pl-5 space-y-0.5">
+          {chart.insight.map((ins, i) => <li key={i}>{ins}</li>)}
+        </ul>
+      </div>
+    ) : null;
+
+  const renderResultChartCard = (chart: ChartData, index: number) => {
+    if (!['pie', 'bar', 'line'].includes(chart.chart_type)) return null;
+    return (
+      <div key={`${chart.chart_type}-${index}`} className="h-full bg-white border border-gray-200 rounded-2xl p-4 shadow-sm flex flex-col min-w-0">
+        <div className="relative mb-2">
+          <h5 className="text-base font-semibold text-center text-slate-800">{resultChartTitle(chart.chart_type)}</h5>
+          <button
+            onClick={() => setExpandedResultChart(chart)}
+            className="absolute right-0 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+            title="Expand"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
+        <div style={{ height: '260px', position: 'relative' }} className="flex-shrink-0">
+          {renderResultChartGraphic(chart)}
+        </div>
+        {/* Insights stretch so every card in a row ends at the same height */}
+        {renderResultChartInsights(chart, true)}
+      </div>
+    );
+  };
+
+  // Charts the expanded view can step through with the arrows
+  const expandableResultCharts = (runResult?.charts ?? []).filter((c: ChartData) => ['pie', 'bar', 'line'].includes(c.chart_type));
+  const expandedChartPos = expandedResultChart ? expandableResultCharts.indexOf(expandedResultChart) : -1;
+  const stepExpandedChart = (dir: 1 | -1) => {
+    if (expandableResultCharts.length < 2 || expandedChartPos < 0) return;
+    const next = (expandedChartPos + dir + expandableResultCharts.length) % expandableResultCharts.length;
+    setExpandedResultChart(expandableResultCharts[next]);
+  };
+
   const handleCloseModal = () => {
     setNewPromptName("");
+    setPromptHeader("");
     setEditPromptId(null);
     setIsModalOpen(false);
     setShowTopBtn(false);
@@ -4381,35 +4663,43 @@ const SpeechRecognition =
               )}
 
               {/* Desktop: horizontal tabs */}
-              <div className="hidden md:flex gap-1 p-1 bg-gray-100 rounded-lg overflow-x-auto scrollbar-hide">
+              <div className="hidden md:flex items-center gap-2 p-1 pb-2.5 overflow-x-auto tabs-scroll">
                 {[
-                  { key: "tables",        label: t("tabs.manageTables") },
-                  { key: "documentation", label: t("tabs.aiDocumentation") },
-                  { key: "prompts",       label: t("tabs.managePrompts") },
-                  { key: "repository",    label: t("tabs.promptsRepository") },
-
-
-
-                  { key: "master",        label: t("tabs.masterData") },
-                                    { key: "parameter",      label: "Manage Filter" },
+                  { key: "tables",          label: t("tabs.manageTables"),      Icon: Table2 },
+                  { key: "documentation",   label: t("tabs.aiDocumentation"),   Icon: FileText },
+                  { key: "prompts",         label: t("tabs.managePrompts"),     Icon: MessageCircle },
+                  { key: "repository",      label: t("tabs.promptsRepository"), Icon: FolderOpen },
+                  { key: "master",          label: t("tabs.masterData"),        Icon: Layers },
+                  { key: "parameter",       label: "Manage Filter",             Icon: Filter },
                   // { key: "parameter",  label: t("tabs.parameterSettings") },
                   // { key: "timeline",   label: t("tabs.timelineSettings") },
                   // { key: "kpi",           label: t("tabs.kpiUpdates") },
-                  { key: "transactionData", label: "Transaction Data" },
-                  { key: "report",        label: t("tabs.reports") },
-                ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).map((tab) => (
+                  { key: "transactionData", label: "Transaction Data",          Icon: ReceiptText },
+                  { key: "report",          label: t("tabs.reports"),           Icon: ChartColumn },
+                ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).map(({ key, label, Icon }) => (
                   <button
-                    key={tab.key}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-md font-medium transition-all duration-200 text-xs whitespace-nowrap ${activeTab === tab.key
-                      ? "bg-white text-blue-600 shadow-sm"
-                      : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                    key={key}
+                    className={`flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-medium transition-all duration-200 text-xs whitespace-nowrap ${activeTab === key
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "bg-gray-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
                       }`}
-                    onClick={() => setActiveTab(tab.key)}
+                    onClick={() => setActiveTab(key)}
                   >
-                    {tab.label}
+                    <Icon className="w-3.5 h-3.5 flex-shrink-0" />
+                    {label}
                   </button>
                 ))}
                 {!hideUsRestrictedTabs && <LiveData />}
+                <button
+                  className={`flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-medium transition-all duration-200 text-xs whitespace-nowrap ${activeTab === "doctodata"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "bg-gray-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                    }`}
+                  onClick={() => setActiveTab("doctodata")}
+                >
+                  <FileScan className="w-3.5 h-3.5 flex-shrink-0" />
+                  Doc To Data
+                </button>
               </div>
 
               {/* Mobile: dropdown */}
@@ -4433,6 +4723,7 @@ const SpeechRecognition =
                       // { key: "kpi",           label: t("tabs.kpiUpdates") },
                       { key: "transactionData", label: "Transaction Data" },
                       { key: "report",        label: t("tabs.reports") },
+                      { key: "doctodata",     label: "Doc To Data" },
                     ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).find((tab) => tab.key === activeTab)?.label ?? t("header.selectScreen")}
                   </span>
                   <span className="ml-2 text-gray-400 text-xs">{isMobileMenuOpen ? "▲" : "▼"}</span>
@@ -4455,6 +4746,7 @@ const SpeechRecognition =
                         // { key: "kpi",           label: t("tabs.kpiUpdates") },
                         { key: "transactionData", label: "Transaction Data" },
                         { key: "report",        label: t("tabs.reports") },
+                        { key: "doctodata",     label: "Doc To Data" },
                       ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).map((tab) => (
                         <button
                           key={tab.key}
@@ -4487,44 +4779,39 @@ const SpeechRecognition =
           <div className="w-full">
             {/* Header */}
             <div className="w-full">
-              <div className="max-w-[1400px] mx-auto px-3 py-2">
-                <div className="flex flex-row flex-nowrap gap-2 items-center overflow-x-auto p-1">
+              <div className="max-w-[1400px] mx-auto px-3 pt-1 pb-2">
+                <div className="flex flex-nowrap gap-3 items-center overflow-x-auto p-0.5">
 
                   {/* Search */}
-                  <div className="relative flex-1 min-w-[120px]">
+                  <div className="relative flex-1 min-w-[180px]">
                     <input
                       type="text"
                       placeholder={t("prompts.search")}
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full py-1.5 px-3 pr-8 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+                      className="w-full py-2.5 pl-5 pr-10 bg-white border border-gray-200 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
                     />
                     {searchTerm ? (
                       <button
                         onClick={() => setSearchTerm("")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                        </svg>
+                        <X className="h-4 w-4" />
                       </button>
                     ) : (
-                      <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                          <path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" />
-                        </svg>
-                      </div>
+                      <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
                     )}
                   </div>
 
                   {/* Buttons */}
                   <button
-                    className="flex-shrink-0 py-1.5 px-3 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition-colors text-xs font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="flex-shrink-0 inline-flex items-center gap-2 py-2.5 px-5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-semibold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                     onClick={() => {
                       if (isViewer && !isEditorOrAnalyst) return;
                       setIsRunClicked(false);
                       setRunResult(null);
                       setNewPromptName('');
+                      setPromptHeader('');
                       setResultTab('message');
                       setShowTopBtn(false);
                       setIsModalOpen(true);
@@ -4535,10 +4822,10 @@ const SpeechRecognition =
                   </button>
 
                   <button
-                    className={`flex-shrink-0 py-1.5 px-3 rounded-md text-xs font-medium whitespace-nowrap flex items-center gap-1 transition-colors ${
+                    className={`flex-shrink-0 py-2.5 px-5 rounded-xl text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition-colors ${
                       isViewer
                         ? 'bg-gray-300 text-gray-500 cursor-not-allowed opacity-40'
-                        : 'bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60'
+                        : 'bg-blue-50 text-blue-700 border border-blue-100 hover:bg-blue-100 disabled:opacity-60'
                     }`}
                     onClick={() => {
                       if (isViewer) return;
@@ -4551,27 +4838,24 @@ const SpeechRecognition =
                     {isSavingGenerated ? (
                       <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin inline-block" /> {t("prompts.generating")}</>
                     ) : (
-                      <>{t("prompts.promptsSuggestion")}</>
+                      <><WandSparkles className="w-4 h-4" /> {t("prompts.promptsSuggestion").replace(/^✨\s*/, "")}</>
                     )}
                   </button>
 
-                  {prompts.length === 0 ? (
-                    <button
-                      className="flex-shrink-0 py-1.5 px-3 bg-green-500 text-white rounded-md hover:bg-green-600 transition-colors text-xs font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-                      onClick={() => { if (isViewer) return; setImportFile(null); setShowImportModal(true); }}
-                      disabled={isViewer}
-                    >
-                      Import Prompts
-                    </button>
-                  ) : (
-                    <button
-                      className="flex-shrink-0 py-1.5 px-3 bg-green-500 text-white rounded-md hover:bg-green-600 transition-colors text-xs font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-                      onClick={() => !isViewer && setShowExportModal(true)}
-                      disabled={isViewer}
-                    >
-                      Export Prompts
-                    </button>
-                  )}
+                  <button
+                    className="flex-shrink-0 py-2.5 px-5 bg-white text-blue-700 border-2 border-blue-600 rounded-xl hover:bg-blue-50 transition-colors text-sm font-semibold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={() => !isViewer && setShowImportExportModal(true)}
+                    disabled={isViewer}
+                  >
+                    Import / Export
+                  </button>
+                  <button
+                    className="flex-shrink-0 w-11 h-11 flex items-center justify-center bg-white text-blue-600 border-2 border-blue-100 rounded-xl hover:border-blue-400 hover:bg-blue-50 transition-colors"
+                    onClick={() => setPromptsReloadKey(k => k + 1)}
+                    title="Refresh"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
               </div>
             </div>
@@ -4579,8 +4863,9 @@ const SpeechRecognition =
             {/* Cards Grid */}
             <div className="w-full">
               <div className="max-w-[1400px] mx-auto px-3 py-3">
+                {isLoading && (isRunningPrompt ? <RunningPrompt onStop={handleStopRun} /> : <CardGridSkeleton />)}
                 {!isLoading && filteredPrompts.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 auto-rows-fr">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 auto-rows-fr">
                     {filteredPrompts.map((prompt, _idx, arr) => {
                       const gIds = generatedPromptIds;
                       const gCount = arr.slice(0, arr.indexOf(prompt)).filter(p => gIds.has(String(p.id))).length + 1;
@@ -4589,150 +4874,120 @@ const SpeechRecognition =
                       const label = isGenerated ? `G${gCount}` : `${nCount}`;
                       const datasetName = getDatasetName(prompt);
                       const outputType = promptOutputTypes[prompt.id];
+                      const runInfo = promptRunInfo[prompt.id];
+                      const displayName = runInfo?.sourceName || datasetName;
+                      const filteredVersion = runInfo?.filteredVersion;
+                      // Per-source filter status wins; fall back to the board-wide flag.
+                      const sourceFilter = prompt.data_source_id ? filterStatusMap[prompt.data_source_id] : undefined;
+                      const filterOn = sourceFilter !== undefined ? sourceFilter : anyFilterEnabled;
+                      const header = getPromptHeader(String(prompt.id));
 
                       return (
                         <div
                           key={prompt.id}
-                          className={`prompt-card border rounded-lg shadow-sm p-3 bg-white transition-all duration-300 hover:shadow-md flex flex-col justify-between ${isGenerated ? 'border-blue-300' : ''}`}
-                          style={{ minHeight: '160px', maxWidth: '100%' }}
+                          className={`prompt-card bg-white border rounded-2xl p-4 transition-all duration-200 hover:shadow-md hover:border-blue-500 hover:ring-1 hover:ring-blue-500 flex flex-col min-w-0 ${isGenerated ? 'border-blue-300' : 'border-gray-200'}`}
                         >
-                          {/* Prompt text */}
-                          <p
-                            className="text-xs font-semibold mb-2 flex-grow text-gray-800"
-                            style={{
-                              display: '-webkit-box',
-                              WebkitLineClamp: 3,
-                              WebkitBoxOrient: 'vertical',
-                              overflow: 'hidden',
-                              wordBreak: 'break-word',
-                              lineHeight: '1.4'
-                            }}
-                            title={prompt.prompt_text}
-                          >
-                            <span className={isGenerated ? 'text-blue-600 font-bold' : ''}>{label}.</span> &quot;{translatedTexts[prompt.id] || prompt.prompt_text}&quot;
-                          </p>
+                          {/* Number + category + title */}
+                          <div className="flex-grow min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`flex-shrink-0 min-w-[2rem] h-8 px-1.5 rounded-full flex items-center justify-center text-sm font-bold ${isGenerated ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-600'}`}>
+                                {label}
+                              </span>
+                              {header && (
+                                <span className="min-w-0 flex-1 truncate px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-sm font-semibold" title={header}>
+                                  {header}
+                                </span>
+                              )}
+                            </div>
+                            {displayName && (
+                              <p className="mt-2 text-xs font-bold tracking-wider uppercase text-blue-600 truncate" title={displayName}>{displayName}</p>
+                            )}
+                            <h3
+                              className="mt-2 text-sm font-semibold text-slate-800 leading-snug min-h-[2.75em]"
+                              style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}
+                              title={prompt.prompt_text}
+                            >
+                              {translatedTexts[prompt.id] || prompt.prompt_text}
+                            </h3>
+                          </div>
 
-                          <div className="mt-auto">
-                            {/* Meta row */}
-              
-<div className="mb-1 text-[10px] space-y-1">
+                          {/* Meta */}
+                          <div className="mt-2 text-xs text-slate-500 space-y-0.5">
+                            <p className="truncate">
+                              {t('prompts.createdBy')}: {prompt.user_name && prompt.user_name !== "undefined" ? prompt.user_name : ""}
+                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="whitespace-nowrap">
+                                {t('prompts.updated')}: {new Date(prompt.updated_at || prompt.created_at).toLocaleDateString()}
+                              </p>
+                            {/* Output type: Chart / Table / Message */}
+                            {outputType && (
+                              <div className="flex gap-1 flex-shrink-0">
+                                {outputType.includes('C') && (
+                                  <span className="w-5 h-5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold flex items-center justify-center" title="Chart">C</span>
+                                )}
+                                {outputType.includes('T') && (
+                                  <span className="w-5 h-5 rounded-full bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold flex items-center justify-center" title="Table">T</span>
+                                )}
+                                {outputType.includes('M') && (
+                                  <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold flex items-center justify-center" title="Message">M</span>
+                                )}
+                              </div>
+                            )}
+                            </div>
+                          </div>
 
-  {/* Source name badge — full width row */}
-{(() => {
-  const runInfo = promptRunInfo[prompt.id];
-  const displayName = runInfo?.sourceName || datasetName;
-  const filteredVersion = runInfo?.filteredVersion;
-  return (
-    <>
-      {displayName && (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 text-blue-600 border border-blue-200 rounded text-[9px] font-medium max-w-full truncate">
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-2.5 w-2.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
-          </svg>
-          {displayName}
-        </span>
-      )}
-      {runInfo && (
-        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
-          filteredVersion
-            ? 'bg-violet-50 text-violet-700 border-violet-300'
-            : 'bg-amber-50 text-amber-700 border-amber-300'
-        }`}>
-          {filteredVersion ? `🔀 ${filteredVersion.toUpperCase()}` : '📊 Actual Data'}
-        </span>
-      )}
-    </>
-  );
-})()}
+                          {/* Badges */}
+                          <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
+                            {runInfo && (
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${filteredVersion ? 'bg-violet-50 text-violet-700' : 'bg-amber-50 text-amber-700'}`}>
+                                {filteredVersion ? `🔀 ${filteredVersion.toUpperCase()}` : '📊 Actual Data'}
+                              </span>
+                            )}
+                            {filterOn !== null && filterOn !== undefined && (
+                              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${filterOn ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${filterOn ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                {filterOn ? t('prompts.filterOn') : t('prompts.filterOff')}
+                              </span>
+                            )}
+                          </div>
 
-  {/* Meta + badges row */}
-  <div className="flex items-center justify-between gap-1">
-    <div>
-      <p className="text-gray-600 truncate">
-        {t('prompts.createdBy')}: {prompt.user_name && prompt.user_name !== "undefined" ? prompt.user_name : ""}
-      </p>
-      <p className="text-gray-600">
-        {t('prompts.updated')}: {new Date(prompt.updated_at || prompt.created_at).toLocaleDateString()}
-      </p>
-    </div>
-    <div className="flex flex-col items-end gap-1">
-      {outputType && (
-        <div className="flex gap-0.5 shrink-0">
-          {outputType.includes('C') && (
-            <span className="w-4 h-4 rounded-full bg-purple-100 text-purple-700 text-[9px] font-bold flex items-center justify-center border border-purple-300" title="Chart">C</span>
-          )}
-          {outputType.includes('T') && (
-            <span className="w-4 h-4 rounded-full bg-green-100 text-green-700 text-[9px] font-bold flex items-center justify-center border border-green-300" title="Table">T</span>
-          )}
-          {outputType.includes('M') && (
-            <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-700 text-[9px] font-bold flex items-center justify-center border border-blue-300" title="Message">M</span>
-          )}
-        </div>
-      )}
-      {prompt.data_source_id && filterStatusMap[prompt.data_source_id] !== undefined && (
-        <span className={`inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded-full font-bold border ${
-          filterStatusMap[prompt.data_source_id]
-            ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-            : "bg-gray-100 text-gray-500 border-gray-300"
-        }`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${filterStatusMap[prompt.data_source_id] ? "bg-emerald-500" : "bg-gray-400"}`} />
-          {filterStatusMap[prompt.data_source_id] ? t('prompts.filterOn') : t('prompts.filterOff')}
-        </span>
-      )}
-    </div>
-  </div>
-</div>
+                          <hr className="my-2 border-t border-gray-100" />
 
-                            {anyFilterEnabled !== null && (
-  <div className="mb-1.5 flex justify-end">
-    <span className={`inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full font-bold border ${
-      anyFilterEnabled
-        ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-        : "bg-gray-100 text-gray-400 border-gray-200"
-    }`}>
-      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-        anyFilterEnabled ? "bg-emerald-500" : "bg-gray-400"
-      }`} />
-      {anyFilterEnabled ? "Filter ON" : "Filter OFF"}
-    </span>
-  </div>
-)}
-
-<hr className="my-1.5 border-t border-gray-100" />
-
-{/* Action buttons */}
-<div className="flex justify-center items-center gap-2 mt-1">
+                          {/* Actions */}
+                          <div className="flex items-center justify-between">
+                            <button
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 border border-transparent rounded-lg text-xs font-semibold hover:bg-blue-100 hover:border-blue-600 hover:ring-1 hover:ring-blue-600 transition-all"
+                              onClick={() => handlePlayClick(prompt)}
+                              title="Run"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" /> Run
+                            </button>
+                            <div className="flex items-center gap-1">
                               <button
-                                className="text-gray-500 hover:text-blue-600 transition-colors p-0.5"
-                                onClick={() => handlePlayClick(prompt)}
-                                title="Play"
-                              >
-                                <FaPlay size={11} />
-                              </button>
-                              <button
-                                className="text-gray-500 hover:text-blue-600 transition-colors p-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                                 onClick={() => !(isViewer && !isEditorOrAnalyst) && handleEditPrompt(prompt)}
                                 title="Edit"
                                 disabled={isViewer && !isEditorOrAnalyst}
                               >
-                                <FaPen size={11} />
+                                <Pencil className="w-4 h-4" />
                               </button>
                               <button
-                                className="text-gray-500 hover:text-red-600 transition-colors p-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                                 onClick={() => !isViewer && handleDeletePrompt(prompt.id)}
                                 title="Delete"
                                 disabled={isViewer}
                               >
-                                <FaTrash size={11} />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                               <button
-                                className="text-gray-500 hover:text-blue-600 transition-colors p-0.5 relative"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors relative"
                                 onClick={() => handleCommentClick(prompt.id)}
                                 title="Comments"
                               >
-                                <FaComment size={11} />
+                                <MessageCircle className="w-4 h-4" />
                                 {getCommentCount(prompt.id) > 0 && (
-                                  <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[8px] rounded-full h-3 w-3 flex items-center justify-center leading-none">
+                                  <span className="absolute top-0.5 right-0.5 bg-blue-600 text-white text-[9px] rounded-full h-4 min-w-[1rem] px-1 flex items-center justify-center leading-none">
                                     {getCommentCount(prompt.id)}
                                   </span>
                                 )}
@@ -4761,6 +5016,101 @@ const SpeechRecognition =
                     )}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Expanded result chart */}
+        {expandedResultChart && (
+          <div
+            className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4 outline-none"
+            onClick={() => setExpandedResultChart(null)}
+            tabIndex={-1}
+            ref={(el) => el?.focus()}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') stepExpandedChart(-1);
+              else if (e.key === 'ArrowRight') stepExpandedChart(1);
+              else if (e.key === 'Escape') setExpandedResultChart(null);
+            }}
+          >
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-6xl max-h-[92vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold text-slate-800">
+                  {resultChartTitle(expandedResultChart.chart_type)}
+                  {expandableResultCharts.length > 1 && expandedChartPos >= 0 && (
+                    <span className="ml-2 text-sm font-medium text-slate-400">{expandedChartPos + 1} / {expandableResultCharts.length}</span>
+                  )}
+                </h3>
+                <button onClick={() => setExpandedResultChart(null)} className="p-1 text-slate-400 hover:text-slate-600" title="Close">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="relative">
+                <div style={{ height: '65vh', position: 'relative' }} className={expandableResultCharts.length > 1 ? 'mx-12' : ''}>
+                  {renderResultChartGraphic(expandedResultChart, true)}
+                </div>
+                {expandableResultCharts.length > 1 && (
+                  <>
+                    <button
+                      onClick={() => stepExpandedChart(-1)}
+                      className="absolute left-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white border border-blue-200 text-blue-600 shadow-sm flex items-center justify-center hover:bg-blue-50 transition-colors"
+                      title="Previous chart"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      onClick={() => stepExpandedChart(1)}
+                      className="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white border border-blue-200 text-blue-600 shadow-sm flex items-center justify-center hover:bg-blue-50 transition-colors"
+                      title="Next chart"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
+              </div>
+              {renderResultChartInsights(expandedResultChart)}
+            </div>
+          </div>
+        )}
+
+        {/* Import / Export chooser */}
+        {showImportExportModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4" onClick={() => setShowImportExportModal(false)}>
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-7" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="text-xl font-semibold text-slate-800">Import / Export Prompts</h3>
+                <button onClick={() => setShowImportExportModal(false)} className="text-slate-400 hover:text-slate-600" title="Close">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="space-y-3">
+                <button
+                  onClick={() => { setShowImportExportModal(false); setImportFile(null); setShowImportModal(true); }}
+                  className="w-full flex items-center gap-4 p-4 text-left border border-gray-200 rounded-xl hover:border-blue-400 hover:bg-blue-50/40 transition-colors"
+                >
+                  <span className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0">
+                    <FileUp className="w-5 h-5" />
+                  </span>
+                  <span>
+                    <span className="block text-base font-semibold text-slate-800">Import Prompts</span>
+                    <span className="block text-sm text-slate-500">Bring in prompts from a .csv or .txt file</span>
+                  </span>
+                </button>
+                <button
+                  onClick={() => { setShowImportExportModal(false); setShowExportModal(true); }}
+                  disabled={prompts.length === 0}
+                  title={prompts.length === 0 ? "This board has no prompts to export yet" : undefined}
+                  className="w-full flex items-center gap-4 p-4 text-left border border-gray-200 rounded-xl hover:border-green-400 hover:bg-green-50/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-gray-200 disabled:hover:bg-transparent"
+                >
+                  <span className="w-12 h-12 rounded-full bg-green-50 text-green-600 flex items-center justify-center flex-shrink-0">
+                    <FileSpreadsheet className="w-5 h-5" />
+                  </span>
+                  <span>
+                    <span className="block text-base font-semibold text-slate-800">Export Prompts</span>
+                    <span className="block text-sm text-slate-500">Save this board&apos;s prompts as .csv or .txt</span>
+                  </span>
+                </button>
               </div>
             </div>
           </div>
@@ -4870,26 +5220,26 @@ const SpeechRecognition =
           <div className="w-full">
             {/* Search bar */}
             <div className="w-full">
-              <div className="max-w-[1400px] mx-auto px-3 py-2">
+              <div className="max-w-[1400px] mx-auto px-3 pt-3 pb-1">
                 <div className="relative">
                   <input
                     type="text"
                     placeholder="Search prompts..."
                     value={searchTermRepository}
                     onChange={(e) => setSearchTermRepository(e.target.value)}
-                    className="w-full py-1.5 px-3 pr-8 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+                    className="w-full py-3 pl-5 pr-11 bg-white border border-gray-200 rounded-full shadow-sm text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400"
                   />
                   {searchTermRepository ? (
                     <button
                       onClick={() => setSearchTermRepository("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                         <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                       </svg>
                     </button>
                   ) : (
-                    <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400">
+                    <div className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400">
                       <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                         <path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" />
                       </svg>
@@ -4902,57 +5252,60 @@ const SpeechRecognition =
             {/* Grid */}
             <div className="w-full">
               <div className="max-w-[1400px] mx-auto px-3 py-3">
+                {isLoading && (isRunningPrompt ? <RunningPrompt onStop={handleStopRun} /> : <CardGridSkeleton />)}
                 {!isLoading && filteredRepositoryPrompts.length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 auto-rows-fr">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 auto-rows-fr">
                     {filteredRepositoryPrompts.map((prompt, index) => {
                       const isGenerated = generatedPromptIds.has(String(prompt.id));
                       const gCount = filteredRepositoryPrompts.slice(0, index).filter(p => generatedPromptIds.has(String(p.id))).length + 1;
                       const nCount = filteredRepositoryPrompts.slice(0, index).filter(p => !generatedPromptIds.has(String(p.id))).length + 1;
                       const label = isGenerated ? `G${gCount}` : `${nCount}`;
+                      const header = getPromptHeader(String(prompt.id));
+                      const ot = promptOutputTypes[prompt.id];
                       return (
                       <div
                         key={prompt.id}
-                        className={`prompt-card border rounded-lg shadow-sm p-3 bg-white transition-all duration-300 hover:shadow-md flex flex-col justify-between cursor-pointer ${isGenerated ? 'border-blue-300 hover:border-blue-500' : 'hover:border-blue-200'}`}
-                        style={{ minHeight: '150px', maxWidth: '100%' }}
+                        className={`prompt-card bg-white border rounded-2xl p-4 transition-all duration-200 hover:shadow-md hover:border-blue-500 hover:ring-1 hover:ring-blue-500 flex flex-col min-w-0 cursor-pointer ${isGenerated ? 'border-blue-300' : 'border-gray-200'}`}
                         onClick={() => handlePlayClick(prompt)}
+                        title="Click to run"
                       >
+                        {/* Number + header pill */}
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`flex-shrink-0 min-w-[2rem] h-8 px-1.5 rounded-full flex items-center justify-center text-sm font-bold ${isGenerated ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-600'}`}>
+                            {label}
+                          </span>
+                          {header && (
+                            <span className="min-w-0 flex-1 truncate px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-sm font-semibold" title={header}>
+                              {header}
+                            </span>
+                          )}
+                        </div>
+
                         {/* Prompt text */}
-                        <p
-                          className="text-xs font-semibold mb-2 flex-grow text-gray-800"
-                          style={{
-                            display: '-webkit-box',
-                            WebkitLineClamp: 3,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                            wordBreak: 'break-word',
-                            overflowWrap: 'break-word',
-                            lineHeight: '1.4'
-                          }}
+                        <h3
+                          className="mt-2 text-sm font-semibold text-slate-800 leading-snug min-h-[4.125em] flex-grow"
+                          style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}
                           title={prompt.prompt_text}
                         >
-                          <span className={isGenerated ? 'text-blue-600 font-bold' : ''}>{label}.</span> &quot;{translatedTexts[prompt.id] || prompt.prompt_text}&quot;
-                        </p>
+                          &quot;{translatedTexts[prompt.id] || prompt.prompt_text}&quot;
+                        </h3>
 
-                        <div className="mt-auto">
-                          <hr className="my-1.5 border-t border-gray-100" />
-                          <div className="mt-2 text-xs space-y-1">
-                            <p className="opacity-90 truncate">
-                              {t('prompts.createdBy')}: {prompt.user_name && prompt.user_name !== "undefined" ? prompt.user_name : ""}
-                            </p>
-                            <div className="flex items-center justify-between gap-1">
-                              <p className="opacity-80">{t('prompts.updated')}: {new Date(prompt.updated_at).toLocaleDateString()}</p>
-                              {(() => {
-                                const ot = promptOutputTypes[prompt.id];
-                                if (!ot) return null;
-                                return (
-                                  <div className="flex gap-0.5 shrink-0">
-                                    {ot.includes('C') && <span className="w-4 h-4 rounded-full bg-purple-100 text-purple-700 text-[9px] font-bold flex items-center justify-center border border-purple-300" title="Chart">C</span>}
-                                    {ot.includes('T') && <span className="w-4 h-4 rounded-full bg-green-100 text-green-700 text-[9px] font-bold flex items-center justify-center border border-green-300" title="Table">T</span>}
-                                    {ot.includes('M') && <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-700 text-[9px] font-bold flex items-center justify-center border border-blue-300" title="Message">M</span>}
-                                  </div>
-                                );
-                              })()}
-                            </div>
+                        <hr className="my-3 border-t border-gray-100" />
+
+                        {/* Meta + output type */}
+                        <div className="text-xs text-slate-500 space-y-0.5">
+                          <p className="truncate">
+                            {t('prompts.createdBy')}: {prompt.user_name && prompt.user_name !== "undefined" ? prompt.user_name : ""}
+                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="whitespace-nowrap">{t('prompts.updated')}: {new Date(prompt.updated_at || prompt.created_at).toLocaleDateString()}</p>
+                            {ot && (
+                              <div className="flex gap-1 flex-shrink-0">
+                                {ot.includes('C') && <span className="w-5 h-5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold flex items-center justify-center" title="Chart">C</span>}
+                                {ot.includes('T') && <span className="w-5 h-5 rounded-full bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold flex items-center justify-center" title="Table">T</span>}
+                                {ot.includes('M') && <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold flex items-center justify-center" title="Message">M</span>}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -5107,12 +5460,12 @@ const SpeechRecognition =
               <div className="result-modal">
                 <div className="result-modal-content">
                   {/* Header row */}
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-base font-semibold">Prompt</h3>
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-2xl font-bold text-slate-800">Prompt</h3>
+                    <div className="flex items-center gap-3">
                       <button
                         onClick={() => { setIsResultModalOpen(false); setShowTopBtn(false); setActiveTab(returnTab); }}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-600 border border-blue-400 rounded-md hover:bg-blue-50 transition-colors"
+                        className="px-5 py-2 text-sm font-semibold text-blue-600 border border-blue-300 rounded-full hover:bg-blue-50 transition-colors whitespace-nowrap"
                       >
                         ← Back
                       </button>
@@ -5122,29 +5475,35 @@ const SpeechRecognition =
                       >
                         Clear
                       </button> */}
-                      <span
-                        className="close-btn cursor-pointer text-xl text-gray-500 hover:text-gray-800 leading-none"
+                      <button
+                        className="close-btn p-1 text-slate-400 hover:text-slate-600"
                         onClick={() => { setIsResultModalOpen(false); setShowTopBtn(false); setActiveTab(returnTab); }}
+                        title="Close"
                       >
-                        &times;
-                      </span>
+                        <X className="w-5 h-5" />
+                      </button>
                     </div>
                   </div>
 
+                  {/* Prompt header (saved as a prompt comment) */}
+                  {resultPromptHeader && (
+                    <span className="inline-block mb-3 px-4 py-1.5 rounded-full bg-blue-50 text-blue-700 text-sm font-semibold">
+                      {resultPromptHeader}
+                    </span>
+                  )}
                   <textarea
                     ref={promptDisplayRef}
                     value={translatedPromptDisplay || selectedPrompt || ""}
                     readOnly
                     rows={1}
-                    className="w-full p-2 border-2 border-blue-400 rounded text-sm resize-none bg-blue-50 text-gray-800 focus:outline-none overflow-hidden"
+                    className="block w-full px-5 py-3.5 border-2 border-blue-300 rounded-xl text-base bg-blue-50/50 text-slate-800 resize-none focus:outline-none overflow-hidden"
                   />
-<br></br>
-<br></br>
+                  <div className="h-5" />
                   {/* <h3 className="text-base font-semibold mt-4 mb-2">Run Result</h3> */}
                   <div className="run-results">
                     {/* Tab buttons + Download Excel in one row */}
                     <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                      <div className="tabs flex space-x-2">
+                      <div className="tabs inline-flex items-center gap-1 p-1 bg-gray-100 rounded-full">
                         {['message', 'table', 'charts'].map((tab) => {
                           const hasData =
                             tab === 'message' ? (runResult?.message?.length ?? 0) > 0 :
@@ -5155,13 +5514,13 @@ const SpeechRecognition =
                               key={tab}
                               onClick={() => hasData && setResultTab(tab)}
                               disabled={!hasData}
-                              className={`px-3 py-1.5 text-sm rounded font-medium transition-colors ${
-                                !hasData
-                                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-50'
-                                  : resultTab === tab
-                                    ? 'bg-blue-500 text-white'
-                                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                              }`}
+                              className={`px-5 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap ${
+                            !hasData
+                              ? 'text-gray-400 cursor-not-allowed opacity-60'
+                              : resultTab === tab
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-700 hover:bg-white'
+                          }`}
                             >
                               {tab.charAt(0).toUpperCase() + tab.slice(1)}
                             </button>
@@ -5194,17 +5553,17 @@ const SpeechRecognition =
                         {resultTab === 'table' && runResult?.table && runResult.table.columns?.length > 0 && (
                           <button
                             onClick={downloadExcel}
-                            className="px-3 py-1.5 text-sm bg-blue-500 text-white rounded hover:bg-blue-600"
+                            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold whitespace-nowrap shadow-sm"
                           >
-                            Download as Excel
+                            <ArrowDown className="w-4 h-4" /> Download as Excel
                           </button>
                         )}
                         {resultTab === 'charts' && (runResult?.charts ?? []).length > 0 && (
                           <button
                             onClick={() => setShowDownloadModal(true)}
-                            className="px-3 py-1.5 text-sm bg-blue-500 text-white rounded hover:bg-blue-600"
+                            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold whitespace-nowrap shadow-sm"
                           >
-                            Download as PPT
+                            <ArrowDown className="w-4 h-4" /> Download as PPT
                           </button>
                         )}
                       </div>
@@ -5648,89 +6007,8 @@ const SpeechRecognition =
                               {/* <p className="text-center">Charts will be displayed here.</p> */}
 
                               {/* Flex container for charts */}
-                              <div className="my-4 flex flex-wrap justify-center gap-6">
-                                {runResult.charts && runResult.charts.map((chart: ChartData, index: number) => {
-                                  switch (chart.chart_type) {
-                                    case 'pie':
-                                      return (
-                                        <div key={`pie-chart-${index}`} className="w-full max-w-[400px] flex-1 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Pie Chart</h5>
-                                          <div style={{ height: '300px', position: 'relative' }}>
-                                            <Pie data={getPieData(chart)}
-                                              options={{
-                                                maintainAspectRatio: false,
-                                                plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } }
-                                              }}
-                                            />
-                                          </div>
-                                          <div className="mt-3 p-3 bg-blue-50 rounded-lg border-l-4 border-blue-400">
-                                            <p className="text-xs font-semibold text-gray-700 mb-1">Insights:</p>
-                                            <ul className="list-disc list-inside">
-                                              {chart.insight && chart.insight.map((insight, insightIndex) => (
-                                                <li key={`pie-insight-${index}-${insightIndex}`} className="text-xs text-gray-600">{insight}</li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        </div>
-                                      );
-                                    case 'bar':
-                                      return (
-                                        <div key={`bar-chart-${index}`} className="w-full max-w-[500px] flex-1 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Bar Chart</h5>
-                                          <div style={{ height: '350px', position: 'relative' }}>
-                                            <Bar
-                                              data={getChartData(chart, 'bar')}
-                                              options={{
-                                                maintainAspectRatio: false,
-                                                plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } },
-                                                scales: {
-                                                  y: { beginAtZero: true, ticks: { font: { size: 11 } }, grid: { color: '#f0f0f0' } },
-                                                  x: { ticks: { font: { size: 10 }, maxRotation: 45, autoSkip: true }, grid: { display: false } }
-                                                }
-                                              }}
-                                            />
-                                          </div>
-                                          <div className="mt-3 p-3 bg-blue-50 rounded-lg border-l-4 border-blue-400">
-                                            <p className="text-xs font-semibold text-gray-700 mb-1">Insights:</p>
-                                            <ul className="list-disc list-inside">
-                                              {chart.insight && chart.insight.map((insight, insightIndex) => (
-                                                <li key={`bar-insight-${index}-${insightIndex}`} className="text-xs text-gray-600">{insight}</li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        </div>
-                                      );
-                                    case 'line':
-                                      return (
-                                        <div key={`line-chart-${index}`} className="w-full max-w-[500px] flex-1 bg-white rounded-xl shadow-sm p-4 border border-gray-200">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Line Chart</h5>
-                                          <div style={{ height: '350px', position: 'relative' }}>
-                                            <Line
-                                              data={getChartData(chart, 'line')}
-                                              options={{
-                                                maintainAspectRatio: false,
-                                                plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } },
-                                                scales: {
-                                                  y: { beginAtZero: true, ticks: { font: { size: 11 } }, grid: { color: '#f0f0f0' } },
-                                                  x: { ticks: { font: { size: 10 }, maxRotation: 45, autoSkip: true }, grid: { display: false } }
-                                                }
-                                              }}
-                                            />
-                                          </div>
-                                          <div className="mt-3 p-3 bg-blue-50 rounded-lg border-l-4 border-blue-400">
-                                            <p className="text-xs font-semibold text-gray-700 mb-1">Insights:</p>
-                                            <ul className="list-disc list-inside">
-                                              {chart.insight && chart.insight.map((insight, insightIndex) => (
-                                                <li key={`line-insight-${index}-${insightIndex}`} className="text-xs text-gray-600">{insight}</li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        </div>
-                                      );
-                                    default:
-                                      return null;
-                                  }
-                                })}
+                              <div className="mt-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                                {runResult.charts && runResult.charts.map((chart: ChartData, index: number) => renderResultChartCard(chart, index))}
                               </div>
                             </>
                           ) : (
@@ -5773,7 +6051,10 @@ const SpeechRecognition =
 
         )}
 
-        {isLoading && <Spinner />}
+        {/* Background work outside the skeleton-covered views: slim top progress bar instead of a full-screen spinner */}
+        {isLoading && !isModalOpen && activeTab !== "prompts" && activeTab !== "repository" && (
+          <div className="fixed top-0 left-0 right-0 h-1 z-[100] bg-blue-600 animate-pulse" />
+        )}
 
         {activeTab === "tables" && (
           <div className="max-w-[1400px] mx-auto px-3 py-2 sm:py-4">
@@ -5781,7 +6062,7 @@ const SpeechRecognition =
             <div className="flex flex-col gap-2 mb-3 sm:flex-row sm:justify-between sm:items-center sm:mb-4">
               {/* Title + slot indicators */}
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm font-semibold text-gray-700">Data Sources</h2>
+                <h2 className="text-base font-semibold text-gray-700">Data Sources</h2>
                 {dataSources.length > 0 && (
                   <>
                     <span className="text-xs text-gray-400">
@@ -5804,25 +6085,25 @@ const SpeechRecognition =
               </div>
 
               {/* Action buttons */}
-              <div className="flex gap-1.5 flex-wrap">
+              <div className="flex gap-2 flex-wrap">
                 <button
                   onClick={fetchDataSources}
-                  className="flex items-center gap-1 px-2 py-1.5 text-xs text-blue-600 border border-blue-200 rounded-md hover:text-blue-800 whitespace-nowrap"
+                  className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-600 bg-white border-2 border-blue-600 rounded-lg hover:bg-blue-50 whitespace-nowrap"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
                   Refresh
                 </button>
                 <button
-                  className="px-2 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                   onClick={() => !isViewer && handleViewTables()}
                   disabled={isViewer}
                 >
                   + PG Table
                 </button>
                 <button
-                  className="px-2 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-md text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                   onClick={() => !isViewer && handleeOpenModal()}
                   disabled={isViewer}
                 >
@@ -5832,28 +6113,23 @@ const SpeechRecognition =
             </div>
 
             {/* Table container */}
-            <div className="bg-white rounded-lg shadow-md overflow-hidden">
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
               {dataSourcesLoading ? (
-                <div className="flex justify-center items-center py-10">
-                  <svg className="animate-spin h-6 w-6 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                </div>
+                <RowsSkeleton rows={4} cols={5} />
               ) : (
                 <div className="overflow-x-auto w-full">
-                  <table className="min-w-[560px] w-full divide-y divide-gray-200">
-                    <thead className="bg-gray-50">
+                  <table className="min-w-[560px] w-full divide-y divide-gray-100">
+                    <thead className="bg-blue-600">
                       <tr>
-                        <th className="px-2 py-2 text-left text-xs font-medium text-gray-600 uppercase w-10">Slot</th>
-                        <th className="px-2 py-2 text-left text-xs font-medium text-gray-600 uppercase">Name</th>
-                        <th className="px-2 py-2 text-left text-xs font-medium text-gray-600 uppercase hidden sm:table-cell">Description</th>
-                        <th className="px-2 py-2 text-left text-xs font-medium text-gray-600 uppercase whitespace-nowrap">Type</th>
-                        <th className="px-2 py-2 text-left text-xs font-medium text-gray-600 uppercase w-20">Status</th>
-                        <th className="px-2 py-2 text-center text-xs font-medium text-gray-600 uppercase">Actions</th>
+                        <th className="px-3 py-3 text-left text-xs font-bold text-white uppercase w-12">Slot</th>
+                        <th className="px-3 py-3 text-left text-xs font-bold text-white uppercase">Name</th>
+                        <th className="px-3 py-3 text-left text-xs font-bold text-white uppercase hidden sm:table-cell">Description</th>
+                        <th className="px-3 py-3 text-left text-xs font-bold text-white uppercase w-20">Type</th>
+                        <th className="px-3 py-3 text-left text-xs font-bold text-white uppercase w-20">Status</th>
+                        <th className="px-3 py-3 text-center text-xs font-bold text-white uppercase">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="bg-white divide-y divide-gray-200">
+                    <tbody className="bg-white divide-y divide-gray-100">
 
                       {/* Approved data sources */}
                       {dataSources.map((source) => {
@@ -5865,67 +6141,69 @@ const SpeechRecognition =
                         return (
                           <React.Fragment key={`source-${source.id}`}>
                             <tr className="hover:bg-gray-50">
-                              <td className="px-2 py-2">
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-blue-100 text-blue-700 text-xs font-bold">
+                              <td className="px-3 py-3">
+                                <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-100 text-blue-700 text-xs font-bold">
                                   {source.slot_number}
                                 </span>
                               </td>
-                              <td className="px-2 py-2 text-xs font-medium text-gray-800 max-w-[100px] truncate" title={source.source_name}>
+                              <td className="px-3 py-3 text-sm font-medium text-gray-800 max-w-[140px] truncate" title={source.source_name}>
                                 {source.source_name}
                               </td>
-                              <td className="px-2 py-2 text-xs text-gray-600 max-w-[120px] truncate hidden sm:table-cell" title={source.description}>
+                              <td className="px-3 py-3 text-sm text-gray-600 max-w-[160px] truncate hidden sm:table-cell" title={source.description}>
                                 {source.description || "—"}
                               </td>
-                              <td className="px-2 py-2 whitespace-nowrap">
-                                <span className={`px-1.5 py-0.5 text-xs font-semibold rounded-full whitespace-nowrap ${source.source_type === "table_data"
+                              <td className="px-3 py-3">
+                                <span className={`inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full whitespace-nowrap ${source.source_type === "table_data"
                                   ? "bg-purple-100 text-purple-700"
                                   : "bg-green-100 text-green-700"
                                   }`}>
                                   {source.source_type_display}
                                 </span>
                               </td>
-                              <td className="px-2 py-2 whitespace-nowrap">
-                                <span className="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700 whitespace-nowrap">
+                              <td className="px-3 py-3">
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700">
                                   Active
                                 </span>
                               </td>
-                              <td className="px-2 py-2">
-                                <div className="flex justify-center items-center gap-1.5">
+                              <td className="px-3 py-3">
+                                <div className="flex justify-center items-center gap-2 flex-wrap">
                                   {source.source_type === "csv" && matchedRow && (
-                                    <>
-                                      <button
-                                        onClick={() => !isViewer && handleEdit(matchedRow)}
-                                        className="text-blue-600 hover:text-blue-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                                        title="Edit"
-                                        disabled={isViewer}
-                                      >
-                                        <FaPen size={12} />
-                                      </button>
-                                      <button
-                                        onClick={() => !isViewer && handleOpenUploadModal(matchedRow.id)}
-                                        className="text-green-600 hover:text-green-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                                        title="Upload File"
-                                        disabled={isViewer}
-                                      >
-                                        <FaFileUpload size={12} />
-                                      </button>
-                                      <button
-                                        onClick={() => toggleDropdowns(String(source.id))}
-                                        className="text-gray-600 hover:text-gray-800 p-1"
-                                        title={isExpanded ? "Collapse" : "View Files"}
-                                      >
-                                        {isExpanded ? <FaCaretUp size={12} /> : <FaCaretDown size={12} />}
-                                      </button>
-                                    </>
+                                    <button
+                                      onClick={() => !isViewer && handleOpenUploadModal(matchedRow.id)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      title="Upload File"
+                                      disabled={isViewer}
+                                    >
+                                      <FaFileUpload size={12} /> Upload
+                                    </button>
+                                  )}
+                                  {source.source_type === "csv" && matchedRow && (
+                                    <button
+                                      onClick={() => !isViewer && handleEdit(matchedRow)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      title="Edit"
+                                      disabled={isViewer}
+                                    >
+                                      <FaPen size={11} /> Edit
+                                    </button>
                                   )}
                                   <button
                                     onClick={() => !isViewer && setDeleteDataSourceConfirm({ isOpen: true, source })}
-                                    className="text-red-600 hover:text-red-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed"
                                     title="Delete"
                                     disabled={isViewer}
                                   >
-                                    <FaTrash size={12} />
+                                    <FaTrash size={11} /> Delete
                                   </button>
+                                  {source.source_type === "csv" && matchedRow && (
+                                    <button
+                                      onClick={() => toggleDropdowns(String(source.id))}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-white text-gray-800 border border-gray-200 hover:bg-gray-50"
+                                      title={isExpanded ? "Collapse" : "View Files"}
+                                    >
+                                      {isExpanded ? <FaCaretUp size={12} /> : <FaCaretDown size={12} />} Files
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -5984,59 +6262,59 @@ const SpeechRecognition =
                           return (
                             <React.Fragment key={`pending-${row.id}`}>
                               <tr className="hover:bg-yellow-50 bg-yellow-25">
-                                <td className="px-2 py-2">
-                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-yellow-100 text-yellow-700 text-xs font-bold">
+                                <td className="px-3 py-3">
+                                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-yellow-100 text-yellow-700 text-xs font-bold">
                                     —
                                   </span>
                                 </td>
-                                <td className="px-2 py-2 text-xs font-medium text-gray-800 max-w-[100px] truncate" title={row.table_name}>
+                                <td className="px-3 py-3 text-sm font-medium text-gray-800 max-w-[140px] truncate" title={row.table_name}>
                                   {row.table_name}
                                 </td>
-                                <td className="px-2 py-2 text-xs text-gray-600 max-w-[120px] truncate hidden sm:table-cell" title={row.table_description}>
+                                <td className="px-3 py-3 text-sm text-gray-600 max-w-[160px] truncate hidden sm:table-cell" title={row.table_description}>
                                   {row.table_description}
                                 </td>
-                                <td className="px-2 py-2 whitespace-nowrap">
-                                  <span className="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700 whitespace-nowrap">
+                                <td className="px-3 py-3">
+                                  <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700">
                                     CSV
                                   </span>
                                 </td>
-                                <td className="px-2 py-2 whitespace-nowrap">
-                                  <span className="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700 whitespace-nowrap">
+                                <td className="px-3 py-3">
+                                  <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">
                                     Pending
                                   </span>
                                 </td>
-                                <td className="px-2 py-2">
-                                  <div className="flex justify-center items-center gap-1 flex-wrap">
-                                    <button
-                                      onClick={() => !isViewer && handleEdit(row)}
-                                      className="text-blue-600 hover:text-blue-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                                      title="Edit"
-                                      disabled={isViewer}
-                                    >
-                                      <FaPen size={12} />
-                                    </button>
+                                <td className="px-3 py-3">
+                                  <div className="flex justify-center items-center gap-2 flex-wrap">
                                     <button
                                       onClick={() => !isViewer && handleOpenUploadModal(row.id)}
-                                      className="text-green-600 hover:text-green-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 disabled:opacity-40 disabled:cursor-not-allowed"
                                       title="Upload File"
                                       disabled={isViewer}
                                     >
-                                      <FaFileUpload size={12} />
+                                      <FaFileUpload size={12} /> Upload
                                     </button>
                                     <button
-                                      onClick={() => toggleDropdowns(String(row.id))}
-                                      className="text-gray-600 hover:text-gray-800 p-1"
-                                      title={isExpanded ? "Collapse" : "View Files"}
+                                      onClick={() => !isViewer && handleEdit(row)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      title="Edit"
+                                      disabled={isViewer}
                                     >
-                                      {isExpanded ? <FaCaretUp size={12} /> : <FaCaretDown size={12} />}
+                                      <FaPen size={11} /> Edit
                                     </button>
                                     <button
                                       onClick={() => !isViewer && handleDeletes(row)}
-                                      className="text-red-600 hover:text-red-800 p-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed"
                                       title="Delete"
                                       disabled={isViewer}
                                     >
-                                      <FaTrash size={12} />
+                                      <FaTrash size={11} /> Delete
+                                    </button>
+                                    <button
+                                      onClick={() => toggleDropdowns(String(row.id))}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-white text-gray-800 border border-gray-200 hover:bg-gray-50"
+                                      title={isExpanded ? "Collapse" : "View Files"}
+                                    >
+                                      {isExpanded ? <FaCaretUp size={12} /> : <FaCaretDown size={12} />} Files
                                     </button>
                                   </div>
                                 </td>
@@ -6223,12 +6501,7 @@ const SpeechRecognition =
                   {/* Body */}
                   <div className="p-3 overflow-y-auto flex-1">
                     {pgTablesLoading ? (
-                      <div className="flex justify-center items-center py-10">
-                        <svg className="animate-spin h-7 w-7 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                        </svg>
-                      </div>
+                      <RowsSkeleton rows={5} cols={3} />
                     ) : pgTables.length === 0 ? (
                       <p className="text-center text-gray-500 text-sm py-8">No tables found in this database.</p>
                     ) : (
@@ -6589,55 +6862,55 @@ const SpeechRecognition =
 
         {activeTab === "documentation" && (
           <div className="w-full">
-            <div className="max-w-[1400px] mx-auto px-3 py-3">
+            <div className="max-w-[1400px] mx-auto px-3 py-4">
 
               {/* Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
-                <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-3">
-                  <p className="text-[10px] text-gray-500 uppercase tracking-wide font-medium">Total Sources</p>
-                  <p className="text-2xl font-bold text-blue-600 mt-0.5">{data.length}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
+                <div className="bg-white rounded-xl shadow-sm border border-gray-200 px-5 py-4">
+                  <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold">Total Sources</p>
+                  <p className="text-3xl font-bold text-blue-600 mt-1">{data.length}</p>
                 </div>
-                <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-3">
-                  <p className="text-[10px] text-gray-500 uppercase tracking-wide font-medium">Total Columns</p>
-                  <p className="text-2xl font-bold text-green-600 mt-0.5">
+                <div className="bg-white rounded-xl shadow-sm border border-gray-200 px-5 py-4">
+                  <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold">Total Columns</p>
+                  <p className="text-3xl font-bold text-green-600 mt-1">
                     {data.reduce((acc, src) => acc + (src.columns?.length || 0), 0)}
                   </p>
                 </div>
               </div>
 
               {/* AI Documentation Table */}
-              <div className="bg-white rounded-lg shadow-sm overflow-hidden border border-gray-200 mb-4">
+              <div className="bg-white rounded-xl shadow-sm overflow-hidden border border-gray-200 mb-4">
 
                 {/* Table Header */}
-                <div className="px-3 py-2 border-b border-gray-100 flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-gray-800">AI Documentation</h3>
+                <div className="px-5 py-3 flex items-center justify-between">
+                  <h3 className="text-base font-semibold text-slate-800">AI Documentation</h3>
                   <button
                     onClick={fetchData}
-                    className="text-[10px] text-blue-600 hover:text-blue-800 flex items-center gap-1"
+                    className="text-sm font-medium text-blue-600 hover:text-blue-800 flex items-center gap-1.5"
                   >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
+                    <RefreshCw className="w-3.5 h-3.5" />
                     Refresh
                   </button>
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-gray-200">
-                    <thead className="bg-gray-50">
+                  <table className="min-w-full">
+                    <thead className="bg-blue-500">
                       <tr>
-                        <th className="w-8 px-3 py-2"></th>
-                        <th className="px-3 py-2 text-left text-[10px] font-medium text-gray-600 uppercase tracking-wider">Source Name</th>
-                        <th className="px-3 py-2 text-left text-[10px] font-medium text-gray-600 uppercase tracking-wider">Type</th>
-                        <th className="px-3 py-2 text-left text-[10px] font-medium text-gray-600 uppercase tracking-wider">Columns</th>
-                        <th className="px-3 py-2 text-center text-[10px] font-medium text-gray-600 uppercase tracking-wider">Actions</th>
+                        <th className="w-10 px-4 py-3"></th>
+                        <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase tracking-wide whitespace-nowrap">Source Name</th>
+                        <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase tracking-wide whitespace-nowrap">Type</th>
+                        <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase tracking-wide whitespace-nowrap">Columns</th>
+                        <th className="px-4 py-3 text-center text-sm font-bold text-white uppercase tracking-wide whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="bg-white divide-y divide-gray-200">
-                      {data.length === 0 ? (
+                    <tbody className="bg-white divide-y divide-gray-100">
+                      {docLoading && data.length === 0 ? (
+                        <tr><td colSpan={5} className="p-0"><RowsSkeleton rows={4} cols={4} /></td></tr>
+                      ) : data.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center">
-                            <p className="text-gray-400 text-xs">No data available for this board.</p>
+                          <td colSpan={5} className="px-4 py-10 text-center">
+                            <p className="text-slate-400 text-sm">No data available for this board.</p>
                           </td>
                         </tr>
                       ) : (
@@ -6645,27 +6918,27 @@ const SpeechRecognition =
                           const isExpanded = expandedRow === source.id;
                           return (
                             <React.Fragment key={source.id}>
-                              <tr className={`hover:bg-gray-50 transition-colors ${isExpanded ? "bg-blue-50" : ""}`}>
+                              <tr className={`transition-colors ${isExpanded ? "bg-blue-50/60" : "hover:bg-gray-50"}`}>
                                 {/* Status dot */}
-                                <td className="px-3 py-2 text-center">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-green-400 mx-auto"></div>
+                                <td className="px-4 py-3 text-center">
+                                  <div className="w-2.5 h-2.5 rounded-full bg-green-500 mx-auto"></div>
                                 </td>
 
                                 {/* Source name */}
-                                <td className="px-3 py-2">
-                                  <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 rounded-md bg-blue-100 flex items-center justify-center flex-shrink-0">
-                                      <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <td className="px-4 py-3">
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
+                                      <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4" />
                                       </svg>
                                     </div>
-                                    <p className="text-xs font-semibold text-gray-800">{source.source_name}</p>
+                                    <p className="text-base font-semibold text-slate-800 whitespace-nowrap">{source.source_name}</p>
                                   </div>
                                 </td>
 
                                 {/* Type badge */}
-                                <td className="px-3 py-2">
-                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${source.source_type === "table_data"
+                                <td className="px-4 py-3">
+                                  <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold whitespace-nowrap ${source.source_type === "table_data"
                                     ? "bg-purple-100 text-purple-700"
                                     : "bg-green-100 text-green-700"
                                     }`}>
@@ -6674,50 +6947,50 @@ const SpeechRecognition =
                                 </td>
 
                                 {/* Column count */}
-                                <td className="px-3 py-2">
-                                  <span className="text-xs text-gray-600">
-                                    <span className="font-medium text-blue-600">{source.columns?.length || 0}</span> cols
+                                <td className="px-4 py-3 whitespace-nowrap">
+                                  <span className="text-base text-blue-600">
+                                    <span className="font-semibold">{source.columns?.length || 0}</span> cols
                                   </span>
                                 </td>
 
                                 {/* Expand button */}
-                                <td className="px-3 py-2 text-center">
+                                <td className="px-4 py-3 text-center">
                                   <button
                                     onClick={() => setExpandedRow(isExpanded ? null : source.id)}
-                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium transition-colors ${isExpanded
-                                      ? "bg-blue-100 text-blue-700 hover:bg-blue-200"
-                                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                    className={`inline-flex items-center gap-1 px-5 py-2 rounded-full text-sm font-semibold whitespace-nowrap border transition-colors ${isExpanded
+                                      ? "bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100"
+                                      : "bg-white text-blue-600 border-blue-300 hover:bg-blue-50"
                                       }`}
                                   >
                                     {isExpanded
-                                      ? <><MdArrowDropUp size={14} /> Collapse</>
-                                      : <><MdArrowDropDown size={14} /> View Columns</>}
+                                      ? <><MdArrowDropUp size={18} /> Collapse</>
+                                      : <><MdArrowDropDown size={18} /> View Columns</>}
                                   </button>
                                 </td>
                               </tr>
 
                               {/* Expanded columns */}
                               {isExpanded && (
-                                <tr className="bg-blue-50">
+                                <tr className="bg-blue-50/40">
                                   <td colSpan={5} className="px-0 py-0">
-                                    <div className="px-5 py-3">
-                                      <div className="flex items-center justify-between mb-2">
-                                        <h4 className="text-xs font-semibold text-gray-700">
+                                    <div className="px-6 py-5">
+                                      <div className="flex items-center justify-between mb-4">
+                                        <h4 className="text-base font-semibold text-slate-800">
                                           Column Documentation — {source.source_name}
                                         </h4>
-                                        <span className="text-[10px] text-gray-500 bg-white px-2 py-0.5 rounded-full border border-gray-200">
+                                        <span className="text-sm text-slate-500 bg-white px-3 py-1 rounded-full border border-gray-200">
                                           {source.columns?.length || 0} columns
                                         </span>
                                       </div>
 
-                                      <div className="rounded-lg overflow-hidden border border-gray-200 shadow-sm">
+                                      <div className="rounded-xl overflow-hidden border border-gray-200 shadow-sm">
                                         <table className="min-w-full bg-white">
                                           <thead>
-                                            <tr className="bg-gray-100">
-                                              <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-600 uppercase w-6">#</th>
-                                              <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-600 uppercase w-48">Column Name</th>
-                                              <th className="px-3 py-2 text-left text-[10px] font-semibold text-gray-600 uppercase">Description</th>
-                                              <th className="px-3 py-2 text-center text-[10px] font-semibold text-gray-600 uppercase w-16">Edit</th>
+                                            <tr className="bg-blue-500">
+                                              <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase w-12">#</th>
+                                              <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase w-64 whitespace-nowrap">Column Name</th>
+                                              <th className="px-4 py-3 text-left text-sm font-bold text-white uppercase">Description</th>
+                                              <th className="px-4 py-3 text-center text-sm font-bold text-white uppercase w-32">Edit</th>
                                             </tr>
                                           </thead>
                                           <tbody className="divide-y divide-gray-100">
@@ -6728,13 +7001,13 @@ const SpeechRecognition =
                                                   editRowKey === col.column_name;
                                                 return (
                                                   <tr key={colIdx} className="hover:bg-gray-50">
-                                                    <td className="px-3 py-2 text-[10px] text-gray-400">{colIdx + 1}</td>
-                                                    <td className="px-3 py-2">
-                                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-mono text-gray-700 border border-gray-200">
+                                                    <td className="px-4 py-3 text-sm text-slate-400">{colIdx + 1}</td>
+                                                    <td className="px-4 py-3">
+                                                      <span className="inline-flex items-center px-2.5 py-1.5 rounded-md bg-gray-100 text-sm font-mono text-slate-700 border border-gray-200 whitespace-nowrap">
                                                         {col.column_name}
                                                       </span>
                                                     </td>
-                                                    <td className="px-3 py-2">
+                                                    <td className="px-4 py-3">
                                                       {isEditingCol ? (
                                                         <input
                                                           type="text"
@@ -6745,24 +7018,24 @@ const SpeechRecognition =
                                                           onChange={(e) =>
                                                             handleChanges(source.id, col.column_name, e.target.value)
                                                           }
-                                                          className="w-full border border-blue-300 rounded px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                                          className="w-full border border-blue-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
                                                           autoFocus
                                                         />
                                                       ) : (
-                                                        <span className="text-xs text-gray-600">
+                                                        <span className="text-sm text-slate-600">
                                                           {col.description || (
-                                                            <span className="text-gray-300 italic text-[10px]">No description</span>
+                                                            <span className="text-slate-300 italic">No description</span>
                                                           )}
                                                         </span>
                                                       )}
                                                     </td>
-                                                    <td className="px-3 py-2 text-center">
+                                                    <td className="px-4 py-3 text-center">
                                                       {isEditingCol ? (
                                                         <button
                                                           onClick={() => handleSaveClicks(source.id, boardId)}
-                                                          className="inline-flex items-center gap-1 px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[10px] rounded"
+                                                          className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-full whitespace-nowrap"
                                                         >
-                                                          <FiSave size={10} /> Save
+                                                          <FiSave size={13} /> Save
                                                         </button>
                                                       ) : (
                                                         <button
@@ -6779,9 +7052,9 @@ const SpeechRecognition =
                                                             }));
                                                           }}
                                                           disabled={isViewer}
-                                                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] rounded ${isViewer ? 'bg-gray-50 text-gray-300 cursor-not-allowed opacity-40' : 'bg-gray-100 hover:bg-gray-200 text-gray-600'}`}
+                                                          className={`inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold rounded-full border whitespace-nowrap transition-colors ${isViewer ? 'bg-gray-50 text-gray-300 border-gray-200 cursor-not-allowed opacity-40' : 'bg-white text-blue-600 border-blue-300 hover:bg-blue-50'}`}
                                                         >
-                                                          <FaPen size={9} /> Edit
+                                                          <FaPen size={11} /> Edit
                                                         </button>
                                                       )}
                                                     </td>
@@ -6790,7 +7063,7 @@ const SpeechRecognition =
                                               })
                                             ) : (
                                               <tr>
-                                                <td colSpan={4} className="px-4 py-5 text-center text-xs text-gray-400 italic">
+                                                <td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-400 italic">
                                                   No columns documented yet.
                                                 </td>
                                               </tr>
@@ -6883,14 +7156,14 @@ const SpeechRecognition =
           <div className="fixed inset-0 bg-white z-50 flex flex-col overflow-hidden">
 
             {/* ── Header ── */}
-            <div className="flex items-center justify-between px-4 py-2 border-b bg-white flex-shrink-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm font-bold text-gray-800">{t('runPrompt.title')}</h2>
+            <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-100 bg-white flex-shrink-0">
+              <div className="flex items-center gap-3 flex-wrap">
+                <h2 className="text-xl font-bold text-slate-800">{t('runPrompt.title')}</h2>
                 {anyFilterEnabled !== null && (
-                  <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                  <span className={`inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full font-semibold border ${
                     anyFilterEnabled
-                      ? "bg-emerald-100 text-emerald-700 border-emerald-300"
-                      : "bg-gray-100 text-gray-500 border-gray-200"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-gray-100 text-slate-500 border-gray-200"
                   }`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${
                       anyFilterEnabled ? "bg-emerald-500 animate-pulse" : "bg-gray-400"
@@ -6899,38 +7172,55 @@ const SpeechRecognition =
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 <button
                   onClick={handleCloseModal}
-                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-600 border border-blue-400 rounded-md hover:bg-blue-50 transition-colors"
+                  className="px-5 py-2 text-sm font-semibold text-blue-600 border border-blue-300 rounded-full hover:bg-blue-50 transition-colors whitespace-nowrap"
                 >
                   {t('runPrompt.back')}
                 </button>
                 <button
-                  onClick={() => { setNewPromptName(""); setRunResult(null); setIsRunClicked(false); }}
-                  className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-md transition-colors border border-red-200"
+                  onClick={() => { setNewPromptName(""); promptEnRef.current = ""; setPromptHeader(""); setRunResult(null); setIsRunClicked(false); }}
+                  className="px-5 py-2 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-full transition-colors whitespace-nowrap"
                 >
                   {t('runPrompt.clear')}
                 </button>
                 <button
                   onClick={handleCloseModal}
-                  className="text-gray-400 hover:text-gray-600 text-lg leading-none"
+                  className="p-1 text-slate-400 hover:text-slate-600"
+                  title="Close"
                 >
-                  ✖
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
             {/* ── Scrollable Body ── */}
-            <div id="run-prompt-scroll" className="flex-1 overflow-y-auto px-4 py-3" style={{scrollbarWidth:'thin', scrollbarColor:'#93c5fd #f1f1f1'}} onScroll={(e) => setShowTopBtn(e.currentTarget.scrollTop > 200)}>
+            <div id="run-prompt-scroll" className="flex-1 overflow-y-auto px-5 py-4" style={{scrollbarWidth:'thin', scrollbarColor:'#93c5fd #f1f1f1'}} onScroll={(e) => setShowTopBtn(e.currentTarget.scrollTop > 200)}>
+
+              {/* Prompt header — required to save; stored as a prompt comment */}
+              <div className="relative">
+                <input
+                  type="text"
+                  value={promptHeader}
+                  maxLength={PROMPT_HEADER_MAX}
+                  onChange={(e) => setPromptHeader(e.target.value)}
+                  placeholder="Prompt header"
+                  className="w-full pl-4 pr-20 py-2.5 border-2 border-blue-200 rounded-xl text-sm bg-blue-50/50 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                />
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">
+                  {promptHeader.length} / {PROMPT_HEADER_MAX}
+                </span>
+              </div>
 
               {/* Textarea */}
-              <div className="relative">
+              <div className="relative mt-3 border-2 border-blue-200 rounded-xl bg-blue-50/50 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100">
                 <textarea
-                  className="w-full p-2 pb-8 border-2 border-blue-400 rounded text-xs bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none overflow-hidden"
+                  className="block w-full px-4 pt-3 pb-12 bg-transparent rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none resize-none overflow-hidden min-h-[160px]"
                   placeholder={t('runPrompt.placeholder')}
                   value={translatedPromptInput || newPromptName}
-                  rows={4}
+                  maxLength={PROMPT_TEXT_MAX}
+                  rows={6}
                   ref={textareaRef}
                   onChange={(e) => {
                     const text = e.target.value;
@@ -6942,134 +7232,112 @@ const SpeechRecognition =
                     el.style.height = `${el.scrollHeight}px`;
                   }}
                 />
-                {/* Prompt Suggestion button — pulsing to attract attention */}
                 <button
                   onClick={() => { setShowSuggModal(true); setSuggPrompts([]); setSuggSelectedSource(''); }}
-                  className="absolute top-2 right-2 flex items-center gap-1 px-2 py-1 bg-violet-600 text-white rounded text-[10px] font-semibold shadow-md whitespace-nowrap"
-                  style={{ animation: 'suggPulse 2s ease-in-out infinite' }}
-                  title="Prompt Suggestions"
+                  className="absolute bottom-6 right-3 inline-flex items-center gap-1.5 px-3.5 py-1 bg-blue-600 text-white rounded-full text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors whitespace-nowrap"
                 >
-                  ✨ Prompt Suggestion
+                  <WandSparkles className="w-3.5 h-3.5" /> Generate Prompt
                 </button>
-                <style>{`
-                  @keyframes suggPulse {
-                    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(124,58,237,0.5); }
-                    50% { transform: scale(1.07); box-shadow: 0 0 0 6px rgba(124,58,237,0); }
-                  }
-                `}</style>
+                <span className="absolute bottom-1.5 right-4 text-xs text-slate-400 pointer-events-none">
+                  {(translatedPromptInput || newPromptName).length} / {PROMPT_TEXT_MAX}
+                </span>
               </div>
 
-              {/* Action Buttons */}
-              <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                 <button
-  onClick={handleVoiceInput}
-  title="Click to speak"
-  className={`px-3 py-1.5 text-white rounded text-xs font-medium whitespace-nowrap transition-colors ${isListening ? 'bg-green-500 hover:bg-green-600' : 'bg-blue-600 hover:bg-blue-700'}`}
->
-  <FiMic className="text-white text-lg" />
-</button>
+              {/* Column panel (left) + action buttons (right) */}
+              <div className="mt-3 flex flex-col-reverse lg:flex-row lg:items-start gap-3">
+                {/* ── Column Metadata ── */}
+                {showColumnMeta && (
+                  <div className="lg:flex-1 lg:max-w-[52%] min-w-0 rounded-2xl border-2 border-blue-200 bg-blue-50/40 p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2 text-blue-700">
+                        <Table2 className="w-4 h-4" />
+                        <span className="text-sm font-bold uppercase tracking-wide">Columns</span>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-xs font-bold leading-none">
+                          {columnMetadata.reduce((n: number, src: any) => n + (Array.isArray(src.columns) ? src.columns.length : 0), 0)}
+                        </span>
+                      </div>
+                      <button onClick={() => setShowColumnMeta(false)} className="p-1 text-blue-400 hover:text-blue-700" title="Close">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {columnMetaLoading ? (
+                      <ChipsSkeleton />
+                    ) : columnMetadata.length === 0 ? (
+                      <p className="text-sm text-slate-400 text-center py-4 italic">No data sources found.</p>
+                    ) : (
+                      <div className="space-y-3 max-h-72 overflow-y-auto pr-1" style={{ scrollbarWidth: 'thin' }}>
+                        {columnMetadata.map((source: any, sIdx: number) => {
+                          const sourceName = source.source_name || source.table_name || source.name || `Source ${sIdx + 1}`;
+                          const cols: any[] = Array.isArray(source.columns) ? source.columns : [];
+                          return (
+                            <div key={sIdx}>
+                              <p className="text-sm font-semibold text-blue-600 mb-2">{sourceName}</p>
+                              <div className="flex flex-wrap gap-2">
+                                {cols.map((col: any, cIdx: number) => {
+                                  const colName = typeof col === 'string' ? col : (col.column_name || col.name || `col_${cIdx}`);
+                                  const dataType = typeof col === 'object' ? (col.data_type || col.type || '') : '';
+                                  return (
+                                    <span
+                                      key={cIdx}
+                                      className="inline-flex items-center px-4 py-1.5 bg-white text-blue-700 border border-blue-200 rounded-full text-sm font-semibold"
+                                      title={dataType || undefined}
+                                    >
+                                      {colName}
+                                    </span>
+                                  );
+                                })}
+                                {cols.length === 0 && (
+                                  <span className="text-sm text-slate-400 italic">No columns</span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              <div className="flex flex-wrap justify-end items-center gap-3 lg:ml-auto">
                 <button
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs font-medium whitespace-nowrap"
-                  onClick={handleViewPromptsClick}
+                  onClick={handleVoiceInput}
+                  title="Click to speak"
+                  className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors ${isListening ? 'bg-green-500 border-green-500 text-white' : 'bg-white border-blue-300 text-blue-600 hover:bg-blue-50'}`}
                 >
+                  <FiMic className="text-xl" />
+                </button>
+                <button className={`inline-flex items-center gap-2 px-5 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap ${showColumnMeta ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'}`} onClick={() => (showColumnMeta ? setShowColumnMeta(false) : handleCheckColumns())}>
+                  <Table2 className="w-4 h-4" /> View Columns
+                </button>
+                <button className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed" onClick={handleViewPromptsClick}>
                   {t('runPrompt.viewPrompts')}
                 </button>
-                <button
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs font-medium whitespace-nowrap"
-                  onClick={handleCheckColumns}
-                >
-                  Check Column
-                </button>
-                <button
-                  onClick={handleRePrompt}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs font-medium whitespace-nowrap disabled:opacity-50"
-                  disabled={isLoading}
-                >
+                <button className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed" onClick={handleRePrompt} disabled={isLoading}>
                   {t('runPrompt.reprompt')}
                 </button>
                 <button
                   onClick={handleRunPrompt}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs font-medium whitespace-nowrap disabled:opacity-50"
-                  disabled={!(promptEnRef.current.trim() || newPromptName.trim()) || isLoading}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors whitespace-nowrap disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed"
+                  disabled={!newPromptName.trim() || isLoading}
                 >
-                  {t('runPrompt.run')}
+                  <Play className="w-3.5 h-3.5 fill-current" /> {t('runPrompt.run')}
                 </button>
-                <button
-                  onClick={handleSavePrompt}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs font-medium whitespace-nowrap disabled:opacity-50"
-                  disabled={isLoading}
-                >
+                <button onClick={handleSavePrompt} className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors whitespace-nowrap disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed" disabled={isLoading || !newPromptName.trim()}>
                   {t('runPrompt.save')}
                 </button>
               </div>
+              </div>
 
               {/* Loading spinner */}
-              {isLoading && (
-                <div className="flex justify-end mt-2">
-                  <Spinner />
-                </div>
-              )}
-
-              {/* ── Column Metadata ── */}
-              {showColumnMeta && (
-                <div className="mt-2 border border-gray-200 rounded-lg overflow-hidden" style={{ width: 'fit-content', maxWidth: '100%' }}>
-                  <div className="flex items-center justify-between px-3 py-2 bg-gray-50 border-b border-gray-200">
-                    <span className="text-xs font-semibold text-gray-700">Data Source Columns</span>
-                    <button
-                      onClick={() => setShowColumnMeta(false)}
-                      className="text-gray-400 hover:text-gray-600 text-sm leading-none"
-                    >✕</button>
-                  </div>
-                  {columnMetaLoading ? (
-                    <div className="flex items-center justify-center py-6">
-                      <Spinner />
-                    </div>
-                  ) : columnMetadata.length === 0 ? (
-                    <p className="text-xs text-gray-400 text-center py-4 italic">No data sources found.</p>
-                  ) : (
-                    <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto" style={{ scrollbarWidth: 'thin' }}>
-                      {columnMetadata.map((source: any, sIdx: number) => {
-                        const sourceName = source.source_name || source.table_name || source.name || `Source ${sIdx + 1}`;
-                        const cols: string[] = Array.isArray(source.columns) ? source.columns : [];
-                        return (
-                          <div key={sIdx} className="px-3 py-2">
-                            <div className="flex items-center gap-1.5 mb-1.5">
-                              <div className="w-1.5 h-1.5 rounded-full bg-green-500 flex-shrink-0" />
-                              <span className="text-xs font-semibold text-gray-800">{sourceName}</span>
-                              <span className="ml-auto text-[10px] text-gray-400">{cols.length} columns</span>
-                            </div>
-                            <div className="flex flex-wrap gap-1 pl-3">
-                              {cols.map((col: any, cIdx: number) => {
-                                const colName = typeof col === 'string' ? col : (col.column_name || col.name || `col_${cIdx}`);
-                                const dataType = typeof col === 'object' ? (col.data_type || col.type || '') : '';
-                                return (
-                                  <span
-                                    key={cIdx}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-100 rounded text-[10px] font-medium"
-                                  >
-                                    {colName}
-                                    {dataType && <span className="text-blue-400 font-normal">({dataType})</span>}
-                                  </span>
-                                );
-                              })}
-                              {cols.length === 0 && (
-                                <span className="text-[10px] text-gray-400 italic">No columns</span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+              {isRunningPrompt ? <div className="mt-4"><RunningPrompt onStop={handleStopRun} /></div> : isLoading && <ResultSkeleton />}
 
               {/* ── Run Results ── */}
               {isRunClicked && runResult && (
                 <div className="mt-3">
 
                   {/* All buttons in one single row */}
-                  <div className="flex items-center gap-2 mb-2 w-full">
+                  <div className="flex items-center gap-2 mb-3 w-full flex-wrap">
+                    <div className="inline-flex items-center gap-1 p-1 bg-gray-100 rounded-full">
                     {['message', 'table', 'charts'].map((tab) => {
                       const hasData =
                         tab === 'message' ? (runResult?.message?.length ?? 0) > 0 :
@@ -7080,18 +7348,19 @@ const SpeechRecognition =
                           key={tab}
                           onClick={() => hasData && setResultTab(tab)}
                           disabled={!hasData}
-                          className={`px-3 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`px-5 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap ${
                             !hasData
-                              ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-50'
+                              ? 'text-gray-400 cursor-not-allowed opacity-60'
                               : resultTab === tab
-                                ? 'bg-blue-500 text-white'
-                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-700 hover:bg-white'
                           }`}
                         >
                           {tab.charAt(0).toUpperCase() + tab.slice(1)}
                         </button>
                       );
                     })}
+                    </div>
 
                     {resultTab === 'table' && runResult?.table && runResult.table.columns?.length > 0 && (
                       <div className="relative flex-1 min-w-[140px] max-w-sm">
@@ -7118,17 +7387,17 @@ const SpeechRecognition =
                       {resultTab === 'table' && runResult?.table && runResult.table.columns?.length > 0 && (
                         <button
                           onClick={downloadExcel}
-                          className="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 text-xs font-medium whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold whitespace-nowrap shadow-sm"
                         >
-                          Download as Excel
+                          <ArrowDown className="w-4 h-4" /> Download as Excel
                         </button>
                       )}
                       {resultTab === 'charts' && (runResult?.charts ?? []).length > 0 && (
                         <button
                           onClick={() => setShowDownloadModal(true)}
-                          className="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 text-xs font-medium whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold whitespace-nowrap shadow-sm"
                         >
-                          Download as PPT
+                          <ArrowDown className="w-4 h-4" /> Download as PPT
                         </button>
                       )}
                     </div>
@@ -7567,43 +7836,8 @@ const SpeechRecognition =
                                 )}
                               </div>
                               {/* Charts grid compact */}
-                              <div id="modal-charts-grid" className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                {runResult.charts && runResult.charts.map((chart: ChartData, index: number) => {
-                                  switch (chart.chart_type) {
-                                    case 'pie':
-                                      return (
-                                        <div key={`pie-${index}`} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Pie Chart</h5>
-                                          <div style={{ height: '350px', position: 'relative' }}>
-                                            <Pie data={getPieData(chart)} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } } }} />
-                                          </div>
-                                          {chart.insight && chart.insight.length > 0 && (<div className="mt-3 p-2 bg-blue-50 rounded-lg text-xs text-gray-600 border-l-4 border-blue-400"><p className="font-semibold mb-1">Insights:</p><ul className="list-disc list-inside">{chart.insight.map((ins, i) => <li key={i}>{ins}</li>)}</ul></div>)}
-                                        </div>
-                                      );
-                                    case 'bar':
-                                      return (
-                                        <div key={`bar-${index}`} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Bar Chart</h5>
-                                          <div style={{ height: '350px', position: 'relative' }}>
-                                            <Bar data={getChartData(chart, 'bar')} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } }, scales: { y: { beginAtZero: true, ticks: { font: { size: 11 } }, grid: { color: '#f0f0f0' } }, x: { ticks: { font: { size: 10 }, maxRotation: 45, autoSkip: true }, grid: { display: false } } } }} />
-                                          </div>
-                                          {chart.insight && chart.insight.length > 0 && (<div className="mt-3 p-2 bg-blue-50 rounded-lg text-xs text-gray-600 border-l-4 border-blue-400"><p className="font-semibold mb-1">Insights:</p><ul className="list-disc list-inside">{chart.insight.map((ins, i) => <li key={i}>{ins}</li>)}</ul></div>)}
-                                        </div>
-                                      );
-                                    case 'line':
-                                      return (
-                                        <div key={`line-${index}`} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col">
-                                          <h5 className="text-sm font-semibold text-center text-gray-800 mb-3">Line Chart</h5>
-                                          <div style={{ height: '350px', position: 'relative' }}>
-                                            <Line data={getChartData(chart, 'line')} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } }, scales: { y: { beginAtZero: true, ticks: { font: { size: 11 } }, grid: { color: '#f0f0f0' } }, x: { ticks: { font: { size: 10 }, maxRotation: 45, autoSkip: true }, grid: { display: false } } } }} />
-                                          </div>
-                                          {chart.insight && chart.insight.length > 0 && (<div className="mt-3 p-2 bg-blue-50 rounded-lg text-xs text-gray-600 border-l-4 border-blue-400"><p className="font-semibold mb-1">Insights:</p><ul className="list-disc list-inside">{chart.insight.map((ins, i) => <li key={i}>{ins}</li>)}</ul></div>)}
-                                        </div>
-                                      );
-                                    default:
-                                      return null;
-                                  }
-                                })}
+                              <div id="modal-charts-grid" className="mt-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                                {runResult.charts && runResult.charts.map((chart: ChartData, index: number) => renderResultChartCard(chart, index))}
                               </div>
                             </>
                           ) : (
@@ -7628,6 +7862,8 @@ const SpeechRecognition =
           </div>
         )}
 
+
+        {activeTab === "doctodata" && <DocumentExtraction />}
 
         {activeTab === "master" && (
           <ExcelTableComponent boardId={boardId} />
@@ -7712,63 +7948,54 @@ const SpeechRecognition =
         {showPromptsModal && (
           <>
             {/* Backdrop */}
-            <div
-              className="fixed inset-0 bg-black bg-opacity-30 z-[70]"
-              onClick={handleClosePromptsModal}
-            />
-            {/* Right-side drawer */}
-            <div className="fixed top-0 right-0 h-full w-72 bg-white shadow-2xl z-[80] flex flex-col">
+            <div className="fixed inset-0 bg-black/10 z-[70]" onClick={handleClosePromptsModal} />
+            {/* Right-side drawer — chat-bubble cards, same design as the CXO page */}
+            <div className="fixed top-0 right-0 h-full w-full sm:w-[500px] bg-white border-l border-gray-200 shadow-2xl z-[80] flex flex-col">
               {/* Header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
-                <span className="font-semibold text-sm text-gray-800">{t('runPrompt.viewPrompts')}</span>
-                <button
-                  onClick={handleClosePromptsModal}
-                  className="text-gray-400 hover:text-gray-700 text-xl leading-none"
-                >
-                  ×
+              <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-gray-200 flex-shrink-0">
+                <div>
+                  <h4 className="text-xl font-bold text-slate-800">Prompts</h4>
+                  <p className="text-sm text-slate-500 mt-0.5">{prompts.length} prompt{prompts.length !== 1 ? 's' : ''} saved</p>
+                </div>
+                <button onClick={handleClosePromptsModal} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" title="Close">
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Search */}
-              <div className="px-3 py-2 border-b border-gray-100">
+              <div className="px-6 py-4 flex-shrink-0">
                 <div className="relative">
                   <input
                     type="text"
                     placeholder={t('prompts.search')}
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full pl-3 pr-7 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    autoFocus
+                    className="w-full pl-4 pr-9 py-3 text-sm bg-white border-2 border-blue-200 rounded-xl outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 placeholder:text-slate-400"
                   />
-                  {searchTerm && (
-                    <button
-                      onClick={() => setSearchTerm('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none"
-                    >
-                      ×
+                  {searchTerm ? (
+                    <button onClick={() => setSearchTerm('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600" title="Clear">
+                      <X className="w-4 h-4" />
                     </button>
+                  ) : (
+                    <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   )}
                 </div>
               </div>
 
               {/* Prompt list */}
-              <div className="flex-1 overflow-y-auto px-3 py-2" style={{scrollbarWidth:'thin', scrollbarColor:'#93c5fd #f1f1f1'}}>
+              <div className="flex-1 overflow-y-auto px-6 pb-6 pt-1" style={{scrollbarWidth:'thin', scrollbarColor:'#93c5fd #f1f1f1'}}>
                 {promptsLoading ? (
-                  <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
+                  <RowsSkeleton rows={5} cols={2} />
                 ) : error ? (
                   <p className="text-xs text-red-500 p-2">{error}</p>
                 ) : filteredPrompts.length === 0 ? (
-                  <div className="text-center py-8 text-xs text-gray-500">
+                  <div className="text-center py-8 text-sm text-slate-400">
                     {searchTerm ? t('prompts.noPromptsFound', { term: searchTerm }) : t('prompts.noPromptsBoard')}
-                    {searchTerm && <button onClick={() => setSearchTerm('')} className="block mx-auto mt-2 text-blue-500 underline">{t('runPrompt.clearSearch')}</button>}
+                    {searchTerm && <button onClick={() => setSearchTerm('')} className="block mx-auto mt-2 text-blue-600 hover:underline">{t('runPrompt.clearSearch')}</button>}
                   </div>
                 ) : (
-                  <>
-                    {searchTerm && (
-                      <div className="flex justify-between items-center mb-2 text-xs text-gray-500">
-                        <span>Found {filteredPrompts.length} prompt{filteredPrompts.length !== 1 ? 's' : ''}</span>
-                        <button onClick={() => setSearchTerm('')} className="text-blue-500 underline">{t('runPrompt.clear')}</button>
-                      </div>
-                    )}
+                  <div className="space-y-7">
                     {filteredPrompts.map((prompt, index) => {
                       const gIds = generatedPromptIds;
                       const arr = filteredPrompts;
@@ -7777,34 +8004,44 @@ const SpeechRecognition =
                       const nCount = arr.slice(0, index).filter(p => !gIds.has(String(p.id))).length + 1;
                       const label = isGenerated ? `G${gCount}` : `${nCount}`;
                       const outputType = promptOutputTypes[prompt.id];
+                      const header = getPromptHeader(String(prompt.id)) || translatedTitles[prompt.id] || prompt.prompt_title || '';
+                      const text = translatedTexts[prompt.id] || prompt.prompt_text;
+                      const isSelected = !!newPromptName.trim() && newPromptName.trim() === prompt.prompt_text.trim();
                       return (
-                        <div
-                          key={prompt.id || index}
-                          onClick={() => handlePromptClick(prompt)}
-                          className={`mb-2 p-3 bg-white border rounded-lg cursor-pointer hover:shadow-sm transition-all ${isGenerated ? 'border-blue-300 hover:border-blue-500' : 'border-gray-200 hover:border-blue-400'}`}
-                        >
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-bold text-blue-600">{label}.</span>
-                            {outputType && (
-                              <div className="flex gap-1">
-                                {outputType.includes('C') && (
-                                  <span className="w-5 h-5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-bold flex items-center justify-center border border-purple-300" title="Charts">C</span>
-                                )}
-                                {outputType.includes('T') && (
-                                  <span className="w-5 h-5 rounded-full bg-green-50 text-green-700 text-[10px] font-bold flex items-center justify-center border border-green-300" title="Table">T</span>
-                                )}
-                                {outputType.includes('M') && (
-                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold flex items-center justify-center border border-blue-300" title="Message">M</span>
-                                )}
-                              </div>
+                        <div key={prompt.id || index} className="relative pl-1 pb-3">
+                          {/* Chat-bubble card — zooms in slightly on hover */}
+                          <div
+                            onClick={() => handlePromptClick(prompt)}
+                            className={`relative rounded-2xl px-5 py-4 cursor-pointer transition-all duration-200 hover:scale-[1.03] hover:shadow-lg origin-left ${isSelected ? 'bg-blue-600 text-white shadow-md' : 'bg-[#EEF4FF] hover:bg-[#E3ECFD]'}`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <h4 className={`text-base font-semibold leading-snug ${isSelected ? 'text-white' : 'text-slate-800'}`}>{header || text}</h4>
+                              {outputType && (
+                                <div className="flex gap-1 flex-shrink-0">
+                                  {outputType.includes('C') && <span className="w-5 h-5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold flex items-center justify-center" title="Charts">C</span>}
+                                  {outputType.includes('T') && <span className="w-5 h-5 rounded-full bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold flex items-center justify-center" title="Table">T</span>}
+                                  {outputType.includes('M') && <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold flex items-center justify-center" title="Message">M</span>}
+                                </div>
+                              )}
+                            </div>
+                            {header && (
+                              <p className={`text-sm mt-1.5 line-clamp-3 leading-relaxed ${isSelected ? 'text-blue-50' : 'text-slate-500'}`}>{text}</p>
                             )}
+                            <div className={`flex items-center justify-between gap-2 mt-3 text-xs ${isSelected ? 'text-blue-100' : 'text-slate-400'}`}>
+                              <span className="truncate">Created by {prompt.user_name && prompt.user_name !== "undefined" ? prompt.user_name : 'Unknown'}</span>
+                              <span className={`font-semibold flex-shrink-0 ${isSelected ? 'text-white' : 'text-blue-600'}`}>{isSelected ? 'In use' : 'Use prompt'}</span>
+                            </div>
+                            {/* bubble tail */}
+                            <span className={`absolute -bottom-2 left-10 w-4 h-4 rotate-45 ${isSelected ? 'bg-blue-600' : 'bg-[#EEF4FF]'}`} />
                           </div>
-                          {prompt.prompt_title && <p className="text-xs font-medium text-gray-700 mb-0.5">{translatedTitles[prompt.id] || prompt.prompt_title}</p>}
-                          <p className="text-xs text-gray-500 line-clamp-2">{translatedTexts[prompt.id] || prompt.prompt_text}</p>
+                          {/* number badge, bottom-left */}
+                          <div className={`absolute -bottom-1 -left-1 w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold border-2 border-white shadow-sm ${isSelected ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 ring-1 ring-gray-200'}`}>
+                            {label}
+                          </div>
                         </div>
                       );
                     })}
-                  </>
+                  </div>
                 )}
               </div>
             </div>

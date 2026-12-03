@@ -16,13 +16,16 @@ import {
   ArcElement,
   Tooltip,
   Legend,
+  Filler,
 } from 'chart.js';
+import type { ChartData as ChartJsData } from 'chart.js';
 import { Bar, Line, Pie } from 'react-chartjs-2';
-import Spinner from '../components/Spinner';
 import { useRouter } from 'next/navigation';
-import { Menu, X, Settings, BarChart2, FileText, PieChart, TrendingUp, Database, Users, LayoutDashboard, BookOpen, Play, ChevronRight, ChevronUp, ChevronDown, LogOut, Eye, EyeOff, User as UserIcon } from 'lucide-react';
+import { Menu, X, Settings, BarChart2, FileText, PieChart, TrendingUp, Database, Users, LayoutDashboard, BookOpen, Play, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, ChevronsUpDown, LogOut, Eye, EyeOff, Maximize2, Search, MessageCircle, Sparkles, User as UserIcon, FileSpreadsheet, MessageSquare } from 'lucide-react';
+import { Bricolage_Grotesque, DM_Sans } from 'next/font/google';
 import KPIDashboard from '../Dashboard/page';
 import dynamic from 'next/dynamic';
+import RunningPrompt from '../components/RunningPrompt';
 
 const LiveDataModal = dynamic(
   () => import('../components/LiveData').then(mod => ({ default: mod.LiveDataModal })),
@@ -44,8 +47,32 @@ ChartJS.register(
   PointElement,
   ArcElement,
   Tooltip,
-  Legend
+  Legend,
+  Filler
 );
+
+// Fonts scoped to this page: Bricolage Grotesque for headings, DM Sans for body.
+const bricolage = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-bricolage', display: 'swap' });
+const dmSans = DM_Sans({ subsets: ['latin'], variable: '--font-dm-sans', display: 'swap' });
+
+const PROMPT_HEADER_MAX = 100;
+const COMPOSER_MAX_HEIGHT = 240;
+const TABLE_PAGE_SIZE = 20;
+
+// Prompt headers are kept client-side, keyed by prompt id (the prompts API has no header field).
+const PROMPT_HEADERS_KEY = 'prompt_headers';
+const readPromptHeaders = (): Record<string, string> => {
+  try { return JSON.parse(localStorage.getItem(PROMPT_HEADERS_KEY) || '{}'); } catch { return {}; }
+};
+const getPromptHeaderText = (id: string): string => readPromptHeaders()[id] || '';
+const savePromptHeaderText = (id: string, header: string) => {
+  try { localStorage.setItem(PROMPT_HEADERS_KEY, JSON.stringify({ ...readPromptHeaders(), [id]: header })); } catch { /* storage unavailable */ }
+};
+
+const isNumericCell = (v: unknown) => {
+  const s = String(v ?? '').replace(/,/g, '').trim();
+  return s !== '' && !isNaN(Number(s));
+};
 
 interface Board {
   name: string;
@@ -170,6 +197,7 @@ export default function CXO() {
   const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
   const EXCEL_API_KEY = process.env.NEXT_PUBLIC_API_KEY || '';
 
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isListening, setIsListening] = useState(false);
   const [activeMainBoardInSidebar, setActiveMainBoardInSidebar] = useState<string | null>(null);
@@ -179,13 +207,96 @@ export default function CXO() {
   const [isDemoRefOpen, setIsDemoRefOpen] = useState(false);
   const [activeDemoMainBoard, setActiveDemoMainBoard] = useState<string | null>(null);
   const [isDemoLoading, setIsDemoLoading] = useState(false);
+
+  // Prompt count per sub-board, so each tile can show "N prompts"
+  const [boardPromptCounts, setBoardPromptCounts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!selectedMainBoardId) return;
+    const mb = navItems.find(i => i.main_board_id === selectedMainBoardId);
+    if (!mb) return;
+    Object.entries(mb.boards ?? {}).filter(([, b]) => b.is_active).forEach(async ([bid]) => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/main-boards/boards/prompts/boards/${bid}`, { headers: { "X-API-Key": EXCEL_API_KEY } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) setBoardPromptCounts(prev => ({ ...prev, [bid]: data.length }));
+      } catch { /* count is optional */ }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMainBoardId, navItems]);
+
+  useEffect(() => {
+    if (!activeDemoMainBoard) return;
+    const mbId = parseInt(activeDemoMainBoard);
+    demoBoards.filter(b => b.main_board_id === mbId).forEach(async (board) => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/demo/prompts/board/${mbId}/${board.id}`, { headers: { "X-API-Key": EXCEL_API_KEY } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data.data ?? data.items ?? []);
+        if (Array.isArray(list)) setBoardPromptCounts(prev => ({ ...prev, [String(board.id)]: list.length }));
+      } catch { /* count is optional */ }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDemoMainBoard, demoBoards]);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null);
   const [isDemoBoard, setIsDemoBoard] = useState(false);
+  const [isRunningPrompt, setIsRunningPrompt] = useState(false); // a prompt is executing (drives the RunningPrompt card)
+  // Lets the Stop button on the RunningPrompt card cancel the in-flight run request
+  const runAbortRef = useRef<AbortController | null>(null);
+  const handleStopRun = () => { runAbortRef.current?.abort(); };
+
+  // Prompt headers are saved by Container as a prompt comment ("Header: …");
+  // load them for the open board so cards and the header box can show them.
+  const PROMPT_HEADER_PREFIX = 'Header: ';
+  const [commentHeaders, setCommentHeaders] = useState<Record<string, string>>({});
+  const headerFor = (id: string): string => commentHeaders[id] || getPromptHeaderText(id);
+
+  useEffect(() => {
+    if (isDemoBoard || prompts.length === 0) return;
+    let cancelled = false;
+    Promise.all(prompts.map(async (p) => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/main-boards/boards/prompts/${p.id}/comments?order_by=created_at&order_dir=DESC`, { headers: { "X-API-Key": EXCEL_API_KEY } });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const list: { comment_text?: string }[] = Array.isArray(data) ? data : (data.comments ?? []);
+        const hit = list.find(c => c.comment_text?.startsWith(PROMPT_HEADER_PREFIX));
+        return hit ? [String(p.id), hit.comment_text!.slice(PROMPT_HEADER_PREFIX.length)] as const : null;
+      } catch { return null; }
+    })).then(entries => {
+      if (cancelled) return;
+      const found = Object.fromEntries(entries.filter((e): e is readonly [string, string] => e !== null));
+      if (Object.keys(found).length) setCommentHeaders(prev => ({ ...prev, ...found }));
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prompts, isDemoBoard]);
   const [selectedDemoBoardId, setSelectedDemoBoardId] = useState<number | null>(null);
   const [demoBoardName, setDemoBoardName] = useState('');
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [homeSection, setHomeSection] = useState<"mainboard" | "demo" | null>(null);
+  const [promptHeader, setPromptHeader] = useState('');
+  const [tableFilter, setTableFilter] = useState('');
+  const [tableSort, setTableSort] = useState<{ col: number; dir: 'asc' | 'desc' } | null>(null);
+  const [tablePage, setTablePage] = useState(0);
+  const [expandedChartIndex, setExpandedChartIndex] = useState<number | null>(null);
+
+  const runButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Composer starts one line tall and grows with its content up to COMPOSER_MAX_HEIGHT.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT)}px`;
+    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden';
+  }, [newPromptName, showBoardModal]);
+
+  // Reset table view state whenever a new result arrives.
+  useEffect(() => { setTableFilter(''); setTableSort(null); setTablePage(0); setExpandedChartIndex(null); }, [runResult]);
 
   const handleVoiceInput = () => {
   const SpeechRecognition =
@@ -376,22 +487,25 @@ export default function CXO() {
 
   const handleRunPrompt = async () => {
     setIsLoading(true);
+    setIsRunningPrompt(true);
     setIsRunClicked(true);
-    if (!newPromptName?.trim()) { showToast("Please enter a valid prompt.", 'info'); setIsLoading(false); return; }
+    runAbortRef.current = new AbortController();
+    const signal = runAbortRef.current.signal;
+    if (!newPromptName?.trim()) { showToast("Please enter a valid prompt.", 'info'); setIsLoading(false); setIsRunningPrompt(false); return; }
     try {
       if (isDemoBoard && selectedDemoBoardId !== null) {
         const url = new URL(`${API_BASE_URL}/demo/prompts/${selectedDemoBoardId}/run`);
         url.searchParams.append("input_text", newPromptName.trim());
         url.searchParams.append("use_cache", "true");
-        const response = await axios.post(url.href, null, { headers: { "X-API-Key": EXCEL_API_KEY } });
+        const response = await axios.post(url.href, null, { headers: { "X-API-Key": EXCEL_API_KEY }, signal });
         if (response?.data) {
           setRunResult(response.data);
-          if (response.data.message?.length > 0) setActiveTab("message");
+          if (response.data.charts?.length > 0) setActiveTab("charts");
           else if (response.data.table?.columns?.length > 0) setActiveTab("table");
-          else if (response.data.charts?.length > 0) setActiveTab("charts");
+          else if (response.data.message?.length > 0) setActiveTab("message");
         } else { showToast("No data returned from the server."); }
       } else {
-        if (!selectedBoardId) { showToast("Board ID is required.", 'info'); setIsLoading(false); return; }
+        if (!selectedBoardId) { showToast("Board ID is required.", 'info'); setIsLoading(false); setIsRunningPrompt(false); return; }
         const url = new URL(`${API_BASE_URL}/main-boards/boards/prompts/run_prompt_v5?`);
         url.searchParams.append("input_text", newPromptName.trim());
         url.searchParams.append("board_id", selectedBoardId);
@@ -399,21 +513,22 @@ export default function CXO() {
         url.searchParams.append("use_cache", "true");
         const response = await axios.post(url.href,
           { input_text: newPromptName.trim(), board_id: selectedBoardId, user_name: userData.userName || "Unknown User", use_cache: true },
-          { headers: { "X-API-Key": EXCEL_API_KEY } }
+          { headers: { "X-API-Key": EXCEL_API_KEY }, signal }
         );
         if (response?.data) {
           setRunResult(response.data);
-          if (response.data.message?.length > 0) setActiveTab("message");
+          if (response.data.charts?.length > 0) setActiveTab("charts");
           else if (response.data.table?.columns?.length > 0) setActiveTab("table");
-          else if (response.data.charts?.length > 0) setActiveTab("charts");
+          else if (response.data.message?.length > 0) setActiveTab("message");
           setShowCharts(["chart","visualization"].some(k => newPromptName.toLowerCase().includes(k)));
         } else { showToast("No data was returned from the server."); }
       }
     } catch (error: unknown) {
-      if (axios.isAxiosError(error)) showToast(`Server Error (${error.response?.status || "Unknown"}): ${error.response?.data?.message || error.message}`);
+      if (axios.isCancel(error)) showToast("Prompt stopped.", 'info');
+      else if (axios.isAxiosError(error)) showToast(`Server Error (${error.response?.status || "Unknown"}): ${error.response?.data?.message || error.message}`);
       else if (error instanceof Error) showToast(`Error: ${error.message}`);
       else showToast("An unknown error occurred.");
-    } finally { setIsLoading(false); }
+    } finally { setIsLoading(false); setIsRunningPrompt(false); }
   };
 
   useEffect(() => {
@@ -546,6 +661,8 @@ export default function CXO() {
     setNoPromptsBoard(null);
     setRunResult(null);
     setNewPromptName('');
+    setPromptHeader('');
+    setSelectedPrompt(null);
     setIsRunClicked(false);
     try {
       const res = await fetch(`${API_BASE_URL}/main-boards/boards/prompts/boards/${id}`, { headers: { "X-API-Key": EXCEL_API_KEY } });
@@ -567,6 +684,8 @@ export default function CXO() {
     setBoardCheckLoading(String(boardId));
     setRunResult(null);
     setNewPromptName('');
+    setPromptHeader('');
+    setSelectedPrompt(null);
     setIsRunClicked(false);
     setNoPromptsBoard(null);
     try {
@@ -588,13 +707,19 @@ export default function CXO() {
 
   const handleCloseBoardModal = () => {
     setShowBoardModal(false); setSelectedBoardId(null); setActiveTab("prompts");
-    setSelectedPrompt(null); setNewPromptName(''); setIsRunClicked(false); setRunResult(null);
+    setSelectedPrompt(null); setNewPromptName(''); setPromptHeader(''); setIsRunClicked(false); setRunResult(null);
     setIsDemoBoard(false); setSelectedDemoBoardId(null); setDemoBoardName('');
     setShowBoardDropdown(false); setShowPromptsModal(false);
   };
   const handleViewPromptsClick = () => setShowPromptsModal(true);
   const handleClosePromptsModal = () => { setShowPromptsModal(false); setCurrentPromptIndex(0); setSearchTerm(''); };
-  const handlePromptClick = (prompt: Prompt) => { setNewPromptName(prompt.prompt_text); setShowPromptsModal(false); textareaRef.current?.focus(); };
+  const handlePromptClick = (prompt: Prompt) => {
+    setNewPromptName(prompt.prompt_text);
+    setPromptHeader(headerFor(String(prompt.id)) || prompt.prompt_title || '');
+    setSelectedPrompt(prompt);
+    setShowPromptsModal(false);
+    textareaRef.current?.focus();
+  };
 
   const selectedMainBoard = navItems.find(i => i.main_board_id === selectedMainBoardId)
     ?? navItems.find(i => selectedBoardId != null && selectedBoardId in i.boards);
@@ -830,6 +955,7 @@ export default function CXO() {
   };
 
   const handleSavePrompt = async () => {
+    if (!promptHeader.trim()) { showToast('Please give the prompt header.', 'info'); return; }
     if (!newPromptName.trim()) { showToast('Prompt cannot be empty!'); return; }
     if (!selectedBoardId) { showToast('Error: board is not selected.'); return; }
     setIsLoading(true);
@@ -853,6 +979,18 @@ export default function CXO() {
         showToast(`Failed to save prompt: ${err.message || 'Unknown error'}`); setIsLoading(false); return;
       }
       const newPromptData = await response.json();
+      if (newPromptData?.id != null) {
+        const newId = String(newPromptData.id);
+        const header = promptHeader.trim();
+        savePromptHeaderText(newId, header);
+        setCommentHeaders(prev => ({ ...prev, [newId]: header }));
+        try {
+          await fetch(`${API_BASE_URL}/main-boards/boards/prompts/${newId}/comments?comment_text=${encodeURIComponent(PROMPT_HEADER_PREFIX + header)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-API-Key': EXCEL_API_KEY },
+          });
+        } catch { /* header still kept locally */ }
+      }
       setPrompts(prev => [...prev, newPromptData]);
       showToast('Prompt saved successfully!', 'info');
     } catch (error) {
@@ -873,9 +1011,9 @@ export default function CXO() {
   );
 
   const CHART_COLORS = [
-    'rgba(54, 162, 235, 0.8)',
-    'rgba(255, 99, 132, 0.8)',
-    'rgba(75, 192, 192, 0.8)',
+    '#2563EB',
+    '#E8527C',
+    '#14A59B',
     'rgba(255, 206, 86, 0.8)',
     'rgba(153, 102, 255, 0.8)',
     'rgba(255, 159, 64, 0.8)',
@@ -907,35 +1045,72 @@ export default function CXO() {
     const isNested = Array.isArray(values) && Array.isArray((values as number[][])[0]);
     return {
       labels,
-      datasets: (categories || []).map((cat, i) => ({
-        label: cat,
-        data: isNested ? ((values as number[][])[i] ?? []) : (values as number[]),
-        backgroundColor: type === 'bar'
-          ? labels.map((_, idx) => CHART_COLORS[idx % CHART_COLORS.length])
-          : CHART_COLORS[i % CHART_COLORS.length],
-        borderColor: CHART_COLORS[i % CHART_COLORS.length],
-        borderWidth: 2,
-        fill: false,
-        tension: 0.3,
-      })),
+      datasets: (categories || []).map((cat, i) => {
+        const data = isNested ? ((values as number[][])[i] ?? []) : (values as number[]);
+        if (type === 'line') {
+          // First series gets the soft blue area fill; extra series stay as plain lines.
+          const isPrimary = i === 0;
+          return {
+            label: cat,
+            data,
+            borderColor: isPrimary ? '#2563EB' : CHART_COLORS[i % CHART_COLORS.length],
+            backgroundColor: isPrimary
+              ? (ctx: { chart: ChartJS }) => {
+                  const { ctx: c, chartArea } = ctx.chart;
+                  if (!chartArea) return 'rgba(37,99,235,0.18)';
+                  const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                  g.addColorStop(0, 'rgba(37,99,235,0.32)');
+                  g.addColorStop(1, 'rgba(37,99,235,0.04)');
+                  return g;
+                }
+              : CHART_COLORS[i % CHART_COLORS.length],
+            pointBackgroundColor: isPrimary ? '#2563EB' : CHART_COLORS[i % CHART_COLORS.length],
+            borderWidth: 2,
+            fill: isPrimary,
+            tension: 0.35,
+          };
+        }
+        return {
+          label: cat,
+          data,
+          backgroundColor: labels.map((_, idx) => CHART_COLORS[idx % CHART_COLORS.length]),
+          borderColor: CHART_COLORS[i % CHART_COLORS.length],
+          borderWidth: 0,
+          borderRadius: 6,
+        };
+      }),
     };
   };
 
+  const renderChart = (chart: ChartData) => {
+    const legend = { display: true, position: 'bottom' as const, labels: { usePointStyle: true, boxWidth: 8, padding: 14 } };
+    const scales = {
+      x: { grid: { display: false } },
+      y: { beginAtZero: true, grid: { color: '#EEF2FA' } },
+    };
+    if (chart.chart_type === 'pie') return <Pie data={getPieData(chart)} options={{ maintainAspectRatio: false, plugins: { legend } }} />;
+    if (chart.chart_type === 'bar') return <Bar data={getChartData(chart, 'bar')} options={{ maintainAspectRatio: false, plugins: { legend }, scales }} />;
+    if (chart.chart_type === 'line') return <Line data={getChartData(chart, 'line') as ChartJsData<'line'>} options={{ maintainAspectRatio: false, plugins: { legend }, scales }} />;
+    return null;
+  };
+
   const cardIconStyles = [
-    { Icon: BarChart2,      iconColor: 'text-orange-400',  bg: 'bg-orange-50',  textColor: 'text-orange-500'  },
-    { Icon: FileText,       iconColor: 'text-purple-400',  bg: 'bg-purple-50',  textColor: 'text-purple-500'  },
-    { Icon: PieChart,       iconColor: 'text-blue-400',    bg: 'bg-blue-50',    textColor: 'text-blue-500'    },
-    { Icon: TrendingUp,     iconColor: 'text-green-400',   bg: 'bg-green-50',   textColor: 'text-green-500'   },
-    { Icon: Database,       iconColor: 'text-rose-400',    bg: 'bg-rose-50',    textColor: 'text-rose-500'    },
-    { Icon: Users,          iconColor: 'text-indigo-400',  bg: 'bg-indigo-50',  textColor: 'text-indigo-500'  },
-    { Icon: LayoutDashboard,iconColor: 'text-teal-400',    bg: 'bg-teal-50',    textColor: 'text-teal-500'    },
-    { Icon: BookOpen,       iconColor: 'text-amber-400',   bg: 'bg-amber-50',   textColor: 'text-amber-500'   },
+    { Icon: BarChart2,      iconColor: 'text-orange-400',  bg: 'bg-orange-50',  textColor: 'text-orange-500', hoverBorder: 'hover:border-orange-400 hover:ring-1 hover:ring-orange-400'  },
+    { Icon: FileText,       iconColor: 'text-purple-400',  bg: 'bg-purple-50',  textColor: 'text-purple-500', hoverBorder: 'hover:border-purple-400 hover:ring-1 hover:ring-purple-400'  },
+    { Icon: PieChart,       iconColor: 'text-blue-400',    bg: 'bg-blue-50',    textColor: 'text-blue-500', hoverBorder: 'hover:border-blue-400 hover:ring-1 hover:ring-blue-400'    },
+    { Icon: TrendingUp,     iconColor: 'text-green-400',   bg: 'bg-green-50',   textColor: 'text-green-500', hoverBorder: 'hover:border-green-400 hover:ring-1 hover:ring-green-400'   },
+    { Icon: Database,       iconColor: 'text-rose-400',    bg: 'bg-rose-50',    textColor: 'text-rose-500', hoverBorder: 'hover:border-rose-400 hover:ring-1 hover:ring-rose-400'    },
+    { Icon: Users,          iconColor: 'text-indigo-400',  bg: 'bg-indigo-50',  textColor: 'text-indigo-500', hoverBorder: 'hover:border-indigo-400 hover:ring-1 hover:ring-indigo-400'  },
+    { Icon: LayoutDashboard,iconColor: 'text-teal-400',    bg: 'bg-teal-50',    textColor: 'text-teal-500', hoverBorder: 'hover:border-teal-400 hover:ring-1 hover:ring-teal-400'    },
+    { Icon: BookOpen,       iconColor: 'text-amber-400',   bg: 'bg-amber-50',   textColor: 'text-amber-500', hoverBorder: 'hover:border-amber-400 hover:ring-1 hover:ring-amber-400'   },
   ];
 
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-100">
+    <div className={`cxo-root ${bricolage.variable} ${dmSans.variable} flex h-screen overflow-hidden bg-[#F5F8FD]`}>
       <style>{`
+        .cxo-root { font-family: var(--font-dm-sans), system-ui, sans-serif; }
+        .cxo-root h1, .cxo-root h2, .cxo-root h3, .cxo-root h4, .cxo-root h5, .cxo-heading { font-family: var(--font-bricolage), system-ui, sans-serif; }
         .cxo-sidebar-nav::-webkit-scrollbar { width: 4px; }
         .cxo-sidebar-nav::-webkit-scrollbar-track { background: #e5e7eb; border-radius: 4px; }
         .cxo-sidebar-nav::-webkit-scrollbar-thumb { background: #3b82f6; border-radius: 4px; }
@@ -945,7 +1120,7 @@ export default function CXO() {
       {/* Sidebar */}
       <div className={`hidden md:flex flex-col bg-white border-r border-gray-200 flex-shrink-0 transition-all duration-300 overflow-hidden ${isSidebarCollapsed ? 'w-14' : 'w-60'}`}>
         {/* Logo + collapse button row */}
-        <div className="flex items-center justify-between px-3 py-4 border-b border-gray-100 flex-shrink-0">
+        <div className="flex items-center justify-between px-3 py-4 border-b border-[#DCE5F5] flex-shrink-0">
           {!isSidebarCollapsed && (
             <div className="flex-1 flex items-center justify-center">
               {orgLogoUrl ? (
@@ -1178,15 +1353,15 @@ export default function CXO() {
       <div className="flex-1 flex flex-col overflow-hidden">
 
         {/* Header */}
-        <header className="bg-white shadow-md px-5 py-2.5 flex items-center gap-4 w-full z-30 sticky top-0">
+        <header className="bg-white border-b border-gray-200 px-5 py-2.5 flex items-center gap-4 w-full z-30 sticky top-0">
           {/* Mobile menu */}
           <button className="md:hidden" onClick={toggleMobileMenu}><Menu className="w-5 h-5 text-gray-600" /></button>
 
-          {/* Nav — centered */}
-          <div className="flex-1 flex justify-center gap-8">
-            <a href="/Container" className="text-blue-500 text-sm font-medium hover:text-blue-700 transition-colors">{t('header.consultant')}</a>
-            <a href="/CXO" className="text-blue-500 text-sm font-medium hover:text-blue-700 transition-colors">{t('header.cxo')}</a>
-          </div>
+          {/* Panel tabs — CXO is the active one */}
+          <nav className="flex-1 flex justify-center gap-8 self-stretch">
+            <a href="/Container" className="flex items-center text-sm font-medium text-slate-500 border-b-2 border-transparent hover:text-[#2563EB] transition-colors">{t('header.consultant')}</a>
+            <a href="/CXO" className="flex items-center text-sm font-semibold text-[#2563EB] border-b-2 border-[#2563EB]">{t('header.cxo')}</a>
+          </nav>
 
           {/* Language selector + User info + settings */}
           <div className="flex items-center gap-3 flex-shrink-0">
@@ -1197,16 +1372,21 @@ export default function CXO() {
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={() => setShowDropdown(v => !v)}
-                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-full border border-gray-200 hover:bg-gray-50 transition-colors"
+                className="flex items-center gap-2.5 pl-1.5 pr-2 py-1 rounded-full hover:bg-[#E8EFFD] transition-colors"
               >
-                <div className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-semibold flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-xs font-semibold flex-shrink-0">
                   {userData.userName ? userData.userName.charAt(0).toUpperCase() : <UserIcon className="w-3.5 h-3.5" />}
                 </div>
-                <span className="text-sm font-medium text-gray-800 hidden sm:inline">{userData.userName || 'Account'}</span>
-                {showDropdown ? <ChevronUp className="w-3.5 h-3.5 text-gray-400" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400" />}
+                <span className="hidden sm:flex flex-col items-start leading-tight text-left max-w-[180px]">
+                  <span className="text-sm font-semibold text-slate-800 truncate max-w-full">{userData.userName || 'Account'}</span>
+                  <span className="text-xs text-slate-500 truncate max-w-full">{userData.email}</span>
+                </span>
+                <span className="w-8 h-8 rounded-full border border-[#DCE5F5] bg-white flex items-center justify-center text-slate-500" title="Settings">
+                  <Settings className="w-4 h-4" />
+                </span>
               </button>
               {showDropdown && (
-                <div className="absolute right-0 mt-2 w-72 bg-white border border-gray-200 rounded-xl shadow-lg z-50 overflow-hidden">
+                <div className="absolute right-0 mt-2 w-72 bg-white border border-[#DCE5F5] rounded-2xl shadow-lg z-50 overflow-hidden">
                   <div className="flex items-center gap-3 px-4 py-3.5">
                     <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-semibold flex-shrink-0">
                       {userData.userName ? userData.userName.charAt(0).toUpperCase() : <UserIcon className="w-4 h-4" />}
@@ -1259,7 +1439,7 @@ export default function CXO() {
                       {(() => { const n = navItems.find(i => i.main_board_id === selectedMainBoardId)?.name ?? "Boards"; return boardNameMap[n] || n; })()}
                     </h2>
                   </div>
-                  <div className="grid grid-cols-4 gap-4 pb-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pb-3">
                     {Object.entries(navItems.find(i => i.main_board_id === selectedMainBoardId)?.boards ?? {})
                       .filter(([, b]) => b.is_active)
                       .map(([bid, board], idx) => {
@@ -1267,11 +1447,15 @@ export default function CXO() {
                         const isChecking = boardCheckLoading === bid;
                         return (
                           <button key={bid} onClick={() => handleBoardClick(bid)} disabled={isChecking}
-                            className="bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 hover:shadow-md hover:border-blue-200 transition-all disabled:opacity-50 w-full">
+                            className={`group bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 w-full disabled:opacity-50 ${style.hoverBorder}`}>
                             <div className={`w-16 h-16 rounded-full ${style.bg} flex items-center justify-center`}>
                               {isChecking ? <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" /> : <style.Icon className={`w-8 h-8 ${style.iconColor}`} />}
                             </div>
                             <span className={`text-sm font-semibold text-center ${style.textColor}`}>{boardNameMap[board.name] || board.name}</span>
+                            {boardPromptCounts[bid] !== undefined && (
+                              <span className="text-xs text-gray-400 -mt-2">{boardPromptCounts[bid]} prompt{boardPromptCounts[bid] !== 1 ? 's' : ''}</span>
+                            )}
+                            <span className={`text-xs font-bold ${style.textColor} opacity-0 group-hover:opacity-100 transition-opacity -mt-1`}>Open board →</span>
                           </button>
                         );
                       })}
@@ -1290,7 +1474,7 @@ export default function CXO() {
                       {demoMainBoards.find(m => String(m.id) === activeDemoMainBoard)?.name ?? "Demo Boards"}
                     </h2>
                   </div>
-                  <div className="grid grid-cols-4 gap-4 pb-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pb-3">
                     {demoBoards.filter(b => b.main_board_id === parseInt(activeDemoMainBoard)).map((board, idx) => {
                       const style = cardIconStyles[idx % cardIconStyles.length];
                       const isChecking = boardCheckLoading === String(board.id);
@@ -1298,11 +1482,15 @@ export default function CXO() {
                         <button key={board.id}
                           onClick={() => handleDemoBoardClick(board.id, parseInt(activeDemoMainBoard), board.name)}
                           disabled={isChecking}
-                          className="bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 hover:shadow-md hover:border-blue-200 transition-all disabled:opacity-50 w-full">
+                          className={`group bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 w-full disabled:opacity-50 ${style.hoverBorder}`}>
                           <div className={`w-16 h-16 rounded-full ${style.bg} flex items-center justify-center`}>
                             {isChecking ? <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" /> : <style.Icon className={`w-8 h-8 ${style.iconColor}`} />}
                           </div>
                           <span className={`text-sm font-semibold text-center ${style.textColor}`}>{board.name}</span>
+                          {boardPromptCounts[String(board.id)] !== undefined && (
+                            <span className="text-xs text-gray-400 -mt-2">{boardPromptCounts[String(board.id)]} prompt{boardPromptCounts[String(board.id)] !== 1 ? 's' : ''}</span>
+                          )}
+                          <span className={`text-xs font-bold ${style.textColor} opacity-0 group-hover:opacity-100 transition-opacity -mt-1`}>Open board →</span>
                         </button>
                       );
                     })}
@@ -1312,14 +1500,14 @@ export default function CXO() {
               ) : (
                 <>
                   <div className="mb-6">
-                    <h1 className="text-2xl font-bold text-gray-900 mb-1">
-                      Welcome back, {t('header.cxoRole')}
+                    <h1 className="text-3xl font-bold text-gray-900 mb-1.5">
+                      Welcome back, <span className="text-blue-600">{t('header.cxoRole')}</span>
                     </h1>
-                    <p className="text-sm text-gray-500">Pick a board below to continue your work.</p>
+                    <p className="text-base text-gray-500">Pick a board below to continue your work.</p>
                   </div>
 
                   {/* ── Combined home: all tiles in one flat 4-column grid ── */}
-                  <div className="grid grid-cols-4 gap-4 pb-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pb-3">
 
                   {/* Dashboard */}
                   {/* {!hideUsRestrictedTabs && (
@@ -1338,28 +1526,38 @@ export default function CXO() {
                   {!hideUsRestrictedTabs && (
                     <button
                       onClick={() => setCxoView("livedata")}
-                      className="bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 hover:shadow-md hover:border-blue-200 transition-all w-full"
+                      className="group bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 w-full hover:border-blue-400 hover:ring-1 hover:ring-blue-400"
                     >
                       <div className="w-16 h-16 rounded-full bg-blue-50 flex items-center justify-center">
                         <Database className="w-8 h-8 text-blue-400" />
                       </div>
                       <span className="text-sm font-semibold text-center text-blue-500">Live Data</span>
+                      <span className="text-xs text-gray-400 -mt-2">Real-time reports</span>
+                      <span className="text-xs font-bold text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity -mt-1">Open board →</span>
                     </button>
                   )}
 
                   {/* Demo Reference tiles */}
                   {isDemoLoading ? (
-                    <div className="text-xs text-gray-400 flex items-center">Loading...</div>
+                    <>{[0, 1].map(i => (
+                      <div key={i} className="bg-white border border-gray-100 rounded-xl p-6 flex flex-col items-center gap-3">
+                        <div className="w-16 h-16 rounded-full bg-slate-200/80 animate-pulse" />
+                        <div className="h-3.5 w-2/3 rounded-full bg-slate-200/80 animate-pulse" />
+                        <div className="h-3 w-1/3 rounded-full bg-slate-200/80 animate-pulse" />
+                      </div>
+                    ))}</>
                   ) : (
                     demoMainBoards.map((mb, idx) => {
                       const style = cardIconStyles[(idx + 4) % cardIconStyles.length];
                       return (
                         <button key={mb.id} onClick={() => setActiveDemoMainBoard(String(mb.id))}
-                          className="bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 hover:shadow-md hover:border-blue-200 transition-all w-full">
+                          className={`group bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 w-full ${style.hoverBorder}`}>
                           <div className={`w-16 h-16 rounded-full ${style.bg} flex items-center justify-center`}>
                             <style.Icon className={`w-8 h-8 ${style.iconColor}`} />
                           </div>
                           <span className={`text-sm font-semibold text-center ${style.textColor}`}>{mb.name}</span>
+                          {(() => { const n = demoBoards.filter(b => b.main_board_id === mb.id).length; return <span className="text-xs text-gray-400 -mt-2">{n} sub board{n !== 1 ? 's' : ''}</span>; })()}
+                          <span className={`text-xs font-bold ${style.textColor} opacity-0 group-hover:opacity-100 transition-opacity -mt-1`}>Open board →</span>
                         </button>
                       );
                     })
@@ -1367,17 +1565,25 @@ export default function CXO() {
 
                   {/* Mainboard tiles */}
                   {loading ? (
-                    <div className="text-xs text-gray-400 flex items-center">Loading...</div>
+                    <>{[0, 1].map(i => (
+                      <div key={i} className="bg-white border border-gray-100 rounded-xl p-6 flex flex-col items-center gap-3">
+                        <div className="w-16 h-16 rounded-full bg-slate-200/80 animate-pulse" />
+                        <div className="h-3.5 w-2/3 rounded-full bg-slate-200/80 animate-pulse" />
+                        <div className="h-3 w-1/3 rounded-full bg-slate-200/80 animate-pulse" />
+                      </div>
+                    ))}</>
                   ) : (
                     navItems.map((item, idx) => {
                       const style = cardIconStyles[idx % cardIconStyles.length];
                       return (
                         <button key={item.main_board_id} onClick={() => setSelectedMainBoardId(item.main_board_id)}
-                          className="bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 hover:shadow-md hover:border-blue-200 transition-all w-full">
+                          className={`group bg-white border border-gray-200 rounded-xl p-6 flex flex-col items-center gap-3 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 w-full ${style.hoverBorder}`}>
                           <div className={`w-16 h-16 rounded-full ${style.bg} flex items-center justify-center`}>
                             <style.Icon className={`w-8 h-8 ${style.iconColor}`} />
                           </div>
                           <span className={`text-sm font-semibold text-center ${style.textColor}`}>{boardNameMap[item.name] || item.name}</span>
+                          {(() => { const n = Object.values(item.boards ?? {}).filter(b => b.is_active).length; return <span className="text-xs text-gray-400 -mt-2">{n} sub board{n !== 1 ? 's' : ''}</span>; })()}
+                          <span className={`text-xs font-bold ${style.textColor} opacity-0 group-hover:opacity-100 transition-opacity -mt-1`}>Open board →</span>
                         </button>
                       );
                     })
@@ -1395,46 +1601,47 @@ export default function CXO() {
       {showBoardModal && (
         <div className="fixed inset-0 z-50 flex">
 
-          {/* Replicate sidebar */}
-          <div className="hidden md:flex flex-col items-center w-28 bg-white border-r border-gray-200 shadow-sm flex-shrink-0 pt-3 pb-4 px-3">
-            <div className="w-full flex items-center justify-center pb-3 mb-1 border-b border-gray-100">
+          {/* Slim left rail */}
+          <div className="hidden md:flex flex-col items-center w-36 bg-white border-r border-gray-200 flex-shrink-0 pt-3 pb-4 px-3">
+            <div className="w-full flex items-center justify-center pb-3">
               {orgLogoUrl ? (
-                <img
-                  src={orgLogoUrl}
-                  alt="Logo"
-                  className="max-h-12 w-auto object-contain"
-                />
+                <img src={orgLogoUrl} alt="Logo" className="w-full max-h-20 object-contain" />
               ) : (
-                <div className="h-12 w-full bg-gray-100 animate-pulse rounded-lg"></div>
+                <div className="h-16 w-full bg-[#E8EFFD] animate-pulse rounded-lg"></div>
               )}
             </div>
           </div>
 
-          {/* Main panel */}
-          <div className="flex-1 flex flex-col bg-gray-100 overflow-hidden">
+          {/* Main panel — the whole panel scrolls; only the header stays pinned */}
+          <div ref={scrollRef} onScroll={handleResultsScroll} className="flex-1 flex flex-col bg-[#F5F8FD] overflow-y-auto">
 
-            {/* Replicate header */}
-            <header className="bg-white shadow-md px-5 py-2.5 flex items-center gap-4 w-full z-30 flex-shrink-0">
-              <div className="flex-1 flex justify-center gap-8">
-                <a href="/Container" className="text-blue-500 text-sm font-medium hover:text-blue-700">{t('header.consultant')}</a>
-                <a href="/CXO" className="text-blue-500 text-sm font-medium hover:text-blue-700">{t('header.cxo')}</a>
-              </div>
+            {/* Header */}
+            <header className="sticky top-0 bg-white border-b border-gray-200 px-5 flex items-center gap-4 w-full z-30 flex-shrink-0 min-h-[56px]">
+              <nav className="flex-1 flex justify-center gap-8 self-stretch">
+                <a href="/Container" className="flex items-center text-sm font-medium text-slate-500 border-b-2 border-transparent hover:text-[#2563EB] transition-colors">{t('header.consultant')}</a>
+                <a href="/CXO" className="flex items-center text-sm font-semibold text-[#2563EB] border-b-2 border-[#2563EB]">{t('header.cxo')}</a>
+              </nav>
               <div className="flex items-center gap-3 flex-shrink-0">
                 <div className="relative">
                   <button
                     onClick={() => setShowBoardDropdown(v => !v)}
-                    className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-full border border-gray-200 hover:bg-gray-50 transition-colors"
+                    className="flex items-center gap-2.5 pl-1.5 pr-2 py-1 rounded-full hover:bg-[#E8EFFD] transition-colors"
                   >
-                    <div className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-semibold flex-shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-xs font-semibold flex-shrink-0">
                       {userData.userName ? userData.userName.charAt(0).toUpperCase() : <UserIcon className="w-3.5 h-3.5" />}
                     </div>
-                    <span className="text-sm font-medium text-gray-800 hidden sm:inline">{userData.userName || 'Account'}</span>
-                    {showBoardDropdown ? <ChevronUp className="w-3.5 h-3.5 text-gray-400" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400" />}
+                    <span className="hidden sm:flex flex-col items-start leading-tight text-left max-w-[180px]">
+                      <span className="text-sm font-semibold text-slate-800 truncate max-w-full">{userData.userName || 'Account'}</span>
+                      <span className="text-xs text-slate-500 truncate max-w-full">{userData.email}</span>
+                    </span>
+                    <span className="w-8 h-8 rounded-full border border-[#DCE5F5] bg-white flex items-center justify-center text-slate-500" title="Settings">
+                      <Settings className="w-4 h-4" />
+                    </span>
                   </button>
                   {showBoardDropdown && (
-                    <div className="absolute right-0 mt-2 w-72 bg-white border border-gray-200 rounded-xl shadow-lg z-[200] overflow-hidden">
+                    <div className="absolute right-0 mt-2 w-72 bg-white border border-[#DCE5F5] rounded-2xl shadow-lg z-[200] overflow-hidden">
                       <div className="flex items-center gap-3 px-4 py-3.5">
-                        <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-semibold flex-shrink-0">
+                        <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-sm font-semibold flex-shrink-0">
                           {userData.userName ? userData.userName.charAt(0).toUpperCase() : <UserIcon className="w-4 h-4" />}
                         </div>
                         <div className="min-w-0">
@@ -1456,103 +1663,117 @@ export default function CXO() {
               </div>
             </header>
 
-            {/* Breadcrumb */}
-            <div className="px-6 py-2.5 flex items-center gap-1 text-xs text-gray-500">
-              <span onClick={handleCloseBoardModal} className="text-blue-500 hover:underline cursor-pointer font-medium">CXO</span>
-              {isDemoBoard ? (
-                <>
-                  <ChevronRight className="w-3 h-3" />
-                  <span className="text-gray-600 font-medium">Demo Reference</span>
-                  <ChevronRight className="w-3 h-3" />
-                  <span className="text-gray-700 font-semibold">{demoBoardName}</span>
-                </>
-              ) : (
-                <>
-                  {selectedMainBoard && (
-                    <>
-                      <ChevronRight className="w-3 h-3" />
-                      <span
-                        onClick={handleCloseBoardModal}
-                        className="text-blue-500 hover:underline cursor-pointer font-medium"
-                      >
-                        {selectedMainBoard.name}
-                      </span>
-                    </>
-                  )}
-                  {selectedBoardId && selectedMainBoard?.boards[selectedBoardId] && (
-                    <>
-                      <ChevronRight className="w-3 h-3" />
-                      <span className="text-gray-700 font-semibold">{selectedMainBoard.boards[selectedBoardId].name}</span>
-                    </>
-                  )}
-                </>
-              )}
+            {/* Breadcrumb + Back / Clear */}
+            <div className="px-6 pt-4 pb-3 flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5 text-sm text-slate-500 min-w-0 flex-1">
+                <span onClick={handleCloseBoardModal} className="text-[#2563EB] hover:underline cursor-pointer font-medium">{t('header.cxo')}</span>
+                {isDemoBoard ? (
+                  <>
+                    <ChevronRight className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="text-slate-600 font-medium">Demo Reference</span>
+                    <ChevronRight className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="text-slate-800 font-semibold truncate">{demoBoardName}</span>
+                  </>
+                ) : (
+                  <>
+                    {selectedMainBoard && (
+                      <>
+                        <ChevronRight className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span onClick={handleCloseBoardModal} className="text-[#2563EB] hover:underline cursor-pointer font-medium truncate">
+                          {selectedMainBoard.name}
+                        </span>
+                      </>
+                    )}
+                    {selectedBoardId && selectedMainBoard?.boards[selectedBoardId] && (
+                      <>
+                        <ChevronRight className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="text-slate-800 font-semibold truncate">{selectedMainBoard.boards[selectedBoardId].name}</span>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  onClick={handleCloseBoardModal}
+                  className="flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-[#DCE5F5] rounded-lg hover:bg-[#F0F5FE] transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Back
+                </button>
+                <button
+                  onClick={() => { setNewPromptName(""); setPromptHeader(""); setSelectedPrompt(null); setRunResult(null); setIsRunClicked(false); }}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors border border-red-200"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
 
-            {/* Back + Clear action bar */}
-            <div className="mx-5 mb-2 flex items-center justify-end gap-2">
-              <button
-                onClick={handleCloseBoardModal}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-gray-600 border border-gray-300 rounded-md hover:bg-gray-100 transition-colors bg-white"
-              >
-                ← Back
-              </button>
-              <button
-                onClick={() => { setNewPromptName(""); setRunResult(null); setIsRunClicked(false); }}
-                className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-md transition-colors border border-red-200"
-              >
-                Clear
-              </button>
-            </div>
-
-            {/* Prompt toolbar */}
-            <div className="mx-5 mb-4 bg-[#1a237e] rounded-xl flex items-center px-3 py-2 gap-3 shadow-lg">
+            {/* Title input */}
+            <div className="mx-6 mb-3 relative">
               <input
-                ref={textareaRef as unknown as React.RefObject<HTMLInputElement>}
-                className="flex-1 bg-white text-gray-800 placeholder-gray-400 text-sm outline-none min-w-0 rounded-lg px-3 py-2 border-0"
+                type="text"
+                value={promptHeader}
+                maxLength={PROMPT_HEADER_MAX}
+                onChange={e => setPromptHeader(e.target.value)}
+                placeholder="Prompt header"
+                className="w-full pl-4 pr-16 py-2.5 text-sm font-semibold text-[#1E3A8A] placeholder-[#2563EB]/50 bg-[#E8EFFD] border-2 border-[#2563EB] rounded-xl outline-none focus:ring-4 focus:ring-[#2563EB]/15"
+              />
+              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-medium text-[#2563EB]/70 pointer-events-none" title="Characters remaining">
+                {PROMPT_HEADER_MAX - promptHeader.length}
+              </span>
+            </div>
+
+            {/* Prompt composer */}
+            <div className="mx-6 mb-5 bg-[#1E3A8A] rounded-2xl flex items-end p-3 gap-2.5 shadow-lg">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                className="flex-1 self-center bg-white text-slate-800 placeholder-slate-400 text-sm outline-none min-w-0 rounded-xl px-4 py-2.5 border-0 resize-none leading-relaxed"
                 placeholder="Dynamic Prompt Entry..."
                 value={newPromptName}
                 onChange={e => setNewPromptName(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleRunPrompt(); } }}
               />
-                  <button
+              <button
                 onClick={handleVoiceInput}
                 title="Click to speak"
-                className={`px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${isListening ? 'bg-green-500 hover:bg-green-600' : 'bg-blue-600 hover:bg-blue-700'} text-white`}
+                className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${isListening ? 'bg-green-500 hover:bg-green-600' : 'bg-white/10 hover:bg-white/20'} text-white`}
               >
-                <FiMic className="text-white text-lg" />
+                <FiMic className="text-lg" />
               </button>
-              {/* <button className="text-blue-200 hover:text-white p-1 flex-shrink-0">
-                <Mic className="w-4 h-4" />
-              </button> */}
               <button
                 onClick={handleRePrompt}
                 disabled={isLoading}
-                className="flex-shrink-0 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50 transition-colors"
+                className="flex-shrink-0 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-lg text-xs font-semibold disabled:opacity-50 transition-colors"
               >
                 Re Prompt
               </button>
               <button
+                ref={runButtonRef}
                 onClick={handleRunPrompt}
                 disabled={!newPromptName.trim() || isLoading}
-                className="flex-shrink-0 p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50 transition-colors"
+                title="Run"
+                className="flex-shrink-0 w-10 h-10 flex items-center justify-center border-2 border-white text-white rounded-full hover:bg-white hover:text-[#1E3A8A] focus:outline-none focus-visible:ring-4 focus-visible:ring-white/40 disabled:opacity-[0.45] disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-white transition-colors"
               >
-                {isLoading ? <Spinner /> : <Play className="w-4 h-4" />}
+                {isLoading ? <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
               <button
                 onClick={handleSavePrompt}
                 disabled={!newPromptName.trim() || isLoading}
-                className="flex-shrink-0 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50 transition-colors"
+                className="flex-shrink-0 px-4 py-2 bg-white text-[#1E3A8A] hover:bg-[#E8EFFD] rounded-lg text-xs font-semibold disabled:opacity-[0.45] disabled:cursor-not-allowed disabled:hover:bg-white transition-colors"
               >
                 Save
               </button>
             </div>
 
             {/* Results area */}
-            <div ref={scrollRef} onScroll={handleResultsScroll} className="flex-1 overflow-y-auto px-5 pb-20">
-              {isRunClicked && runResult && (
-                <div>
-                  <div className="flex items-center gap-2 mb-3 flex-wrap">
+            <div className="px-6 pb-20">
+              {isRunningPrompt && <div className="mb-4"><RunningPrompt onStop={handleStopRun} /></div>}
+              {/* Tabs + actions row */}
+              <div className="flex items-center gap-2 mb-4 flex-wrap">
+                {isRunClicked && runResult && (
+                  <div className="inline-flex items-center p-1 bg-white border border-[#DCE5F5] rounded-full">
                     {['message', 'table', 'charts'].map(tab => {
                       const hasData = tab === 'message'
                         ? (runResult?.message?.length ?? 0) > 0
@@ -1563,177 +1784,373 @@ export default function CXO() {
                         <button key={tab}
                           disabled={!hasData}
                           onClick={() => hasData && setActiveTab(tab)}
-                          className={`px-4 py-1.5 rounded text-sm font-medium transition-colors ${!hasData ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-50' : activeTab === tab ? 'bg-blue-500 text-white' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}>
+                          className={`px-5 py-1.5 rounded-full text-sm font-medium transition-colors ${!hasData ? 'text-slate-300 cursor-not-allowed' : activeTab === tab ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:bg-[#E8EFFD]'}`}>
                           {tab.charAt(0).toUpperCase() + tab.slice(1)}
                         </button>
                       );
                     })}
-                    {activeTab !== 'message' && (
-                      <div className="ml-auto flex gap-2">
-                        {activeTab === 'table' && runResult?.table?.columns?.length > 0 && (
-                          <button onClick={downloadExcel} className="px-3 py-1.5 text-xs font-medium bg-green-600 hover:bg-green-700 text-white rounded transition-colors">Download Excel</button>
-                        )}
-                        <button onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 text-xs font-medium bg-blue-700 hover:bg-blue-800 text-white rounded transition-colors">Download PPT</button>
+                  </div>
+                )}
+                <div className="ml-auto flex gap-2">
+                  {isRunClicked && runResult && activeTab === 'table' && runResult.table?.columns?.length > 0 && (
+                    <button onClick={downloadExcel} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors"><FileSpreadsheet className="w-4 h-4" /> Download Excel</button>
+                  )}
+                  {isRunClicked && runResult && (
+                    <button onClick={() => setShowDownloadModal(true)} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-lg transition-colors"><FileText className="w-4 h-4" /> Download PPT</button>
+                  )}
+                  <button onClick={handleViewPromptsClick} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#2563EB] bg-white border-2 border-[#2563EB] hover:bg-[#E8EFFD] rounded-lg transition-colors"><MessageSquare className="w-4 h-4" /> View Prompts</button>
+                </div>
+              </div>
+
+              {!(isRunClicked && runResult) && (() => {
+                const fileName = isDemoBoard
+                  ? demoBoardName
+                  : (selectedBoardId && selectedMainBoard?.boards[selectedBoardId]?.name) || 'this board';
+                const suggestions = prompts.slice(0, 3);
+                const applySuggestion = (p: Prompt) => {
+                  setNewPromptName(p.prompt_text);
+                  setPromptHeader(headerFor(String(p.id)) || p.prompt_title || '');
+                  setSelectedPrompt(p);
+                  // Run is enabled once the prompt text lands; focus it on the next tick.
+                  setTimeout(() => runButtonRef.current?.focus(), 0);
+                };
+                return (
+                  <div className="bg-white border-2 border-dashed border-[#B7CBF5] rounded-2xl px-6 py-14 flex flex-col items-center text-center">
+                    <div className="relative w-[92px] h-[92px] rounded-3xl bg-[#E8EFFD] flex items-center justify-center mb-5">
+                      <MessageCircle className="w-10 h-10 text-[#2563EB]" strokeWidth={1.8} />
+                      <Sparkles className="w-5 h-5 text-[#2563EB] absolute top-5 right-5" fill="currentColor" />
+                    </div>
+                    <h2 className="text-2xl font-semibold text-slate-800 mb-2">Ask a question about {fileName}</h2>
+                    <p className="text-sm text-slate-500 mb-6">Type a prompt above and press Run, or use View Prompts to pick a saved one.</p>
+                    {suggestions.length > 0 && (
+                      <div className="flex flex-wrap justify-center gap-2.5 max-w-3xl">
+                        {suggestions.map(p => {
+                          const chipText = headerFor(String(p.id)) || p.prompt_title || translatedCxoTexts[p.id] || p.prompt_text;
+                          return (
+                            <button
+                              key={p.id}
+                              onClick={() => applySuggestion(p)}
+                              title={p.prompt_text}
+                              className="inline-flex items-center gap-1.5 max-w-xs px-4 py-2 rounded-full border border-[#DCE5F5] bg-white text-sm text-slate-700 hover:border-[#2563EB] hover:bg-[#E8EFFD] transition-colors"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 text-[#2563EB] flex-shrink-0" />
+                              <span className="truncate">{chipText}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
-                  <div>
-                    {activeTab === 'message' && (
-                      <div className="text-sm text-gray-700 p-4 bg-white rounded-xl shadow-sm">
-                        {runResult?.message?.length > 0
-                          ? <p>{translatedCxoResultMessages.length > 0 ? translatedCxoResultMessages[0] : runResult.message[0]}</p>
-                          : <p className="text-gray-400">No message found.</p>}
-                      </div>
-                    )}
-                    {activeTab === 'table' && (
-                      runResult.table?.columns?.length > 0 ? (
-                      <div className="border border-gray-200 rounded-xl bg-white shadow-sm overflow-auto" style={{ maxHeight: 'calc(100vh - 260px)', scrollbarWidth: 'auto', scrollbarColor: '#93c5fd #f1f1f1' }}>
-                        <table className="min-w-full table-auto text-sm whitespace-nowrap border-collapse">
-                          <thead style={{ position: 'sticky', top: 0, zIndex: 10, backgroundColor: '#f3f4f6' }}>
-                            <tr>
-                              {runResult.table.columns.map((col, i) => (
-                                <th key={i} className="px-3 py-2 border-b border-gray-200 text-left font-bold text-gray-700 text-xs uppercase tracking-wide">{translatedCxoResultColumns[i] || col}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {runResult.table.data.length > 0
-                              ? (translatedCxoResultData.length > 0 ? translatedCxoResultData : runResult.table.data).map((row, ri) => (
-                                  <tr key={ri} className={ri % 2 === 0 ? 'bg-white hover:bg-blue-50' : 'bg-gray-50 hover:bg-blue-50'}>
-                                    {row.map((cell, ci) => <td key={ci} className="px-3 py-2 border-b border-gray-100 text-gray-700 text-sm">{cell}</td>)}
-                                  </tr>
-                                ))
-                              : <tr><td colSpan={runResult.table.columns.length} className="text-center p-3 text-gray-400">No data available.</td></tr>}
-                          </tbody>
-                        </table>
-                      </div>
-                      ) : (
-                        <div className="text-sm text-gray-400 p-4 bg-white rounded-xl shadow-sm">No table data found.</div>
-                      )
-                    )}
-                    {activeTab === 'charts' && (
-                      runResult.charts && runResult.charts.length > 0 ? (
-                        <div id="cxo-charts-grid" className="flex flex-wrap justify-center gap-6">
-                          {runResult.charts.map((chart: ChartData, i: number) => {
-                            if (chart.chart_type === 'pie') return (
-                              <div key={i} className="w-full max-w-[400px] flex-1 bg-white rounded-xl shadow-sm p-4">
-                                <h5 className="text-sm font-semibold text-center mb-2">Pie Chart</h5>
-                                <div style={{ height: '350px' }}><Pie data={getPieData(chart)} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top' } } }} /></div>
-                                {chart.insight && chart.insight.length > 0 && <div className="mt-2 p-3 bg-gray-50 rounded text-xs"><ul className="list-disc list-inside">{chart.insight.map((ins, j) => <li key={j}>{ins}</li>)}</ul></div>}
-                              </div>
-                            );
-                            if (chart.chart_type === 'bar') return (
-                              <div key={i} className="w-full max-w-[500px] flex-1 bg-white rounded-xl shadow-sm p-4">
-                                <h5 className="text-sm font-semibold text-center mb-2">Bar Chart</h5>
-                                <div style={{ height: '350px' }}><Bar data={getChartData(chart, 'bar')} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top' } }, scales: { y: { beginAtZero: true } } }} /></div>
-                                {chart.insight && chart.insight.length > 0 && <div className="mt-2 p-3 bg-gray-50 rounded text-xs"><ul className="list-disc list-inside">{chart.insight.map((ins, j) => <li key={j}>{ins}</li>)}</ul></div>}
-                              </div>
-                            );
-                            if (chart.chart_type === 'line') return (
-                              <div key={i} className="w-full max-w-[500px] flex-1 bg-white rounded-xl shadow-sm p-4">
-                                <h5 className="text-sm font-semibold text-center mb-2">Line Chart</h5>
-                                <div style={{ height: '350px' }}><Line data={getChartData(chart, 'line')} options={{ maintainAspectRatio: false, plugins: { legend: { display: true, position: 'top' } }, scales: { y: { beginAtZero: true } } }} /></div>
-                                {chart.insight && chart.insight.length > 0 && <div className="mt-2 p-3 bg-gray-50 rounded text-xs"><ul className="list-disc list-inside">{chart.insight.map((ins, j) => <li key={j}>{ins}</li>)}</ul></div>}
-                              </div>
-                            );
-                            return null;
-                          })}
+                );
+              })()}
+
+              {isRunClicked && runResult && (
+                <div>
+                  {activeTab === 'message' && (
+                    <div className="text-sm text-slate-700 leading-relaxed p-5 bg-white border border-[#DCE5F5] rounded-2xl">
+                      {runResult?.message?.length > 0
+                        ? <p>{translatedCxoResultMessages.length > 0 ? translatedCxoResultMessages[0] : runResult.message[0]}</p>
+                        : <p className="text-slate-400">No message found.</p>}
+                    </div>
+                  )}
+
+                  {activeTab === 'table' && (
+                    runResult.table?.columns?.length > 0 ? (() => {
+                      const columns = runResult.table.columns;
+                      const sourceRows = translatedCxoResultData.length > 0 ? translatedCxoResultData : runResult.table.data;
+                      const numericCols = columns.map((_, ci) => {
+                        const vals = runResult.table.data.map(r => r[ci]).filter(v => String(v ?? '').trim() !== '');
+                        return vals.length > 0 && vals.every(isNumericCell);
+                      });
+                      const q = tableFilter.trim().toLowerCase();
+                      let rowsView = q ? sourceRows.filter(r => r.some(c => String(c ?? '').toLowerCase().includes(q))) : [...sourceRows];
+                      if (tableSort) {
+                        const { col, dir } = tableSort;
+                        const sign = dir === 'asc' ? 1 : -1;
+                        rowsView = rowsView.sort((a, b) => {
+                          const av = a[col], bv = b[col];
+                          if (isNumericCell(av) && isNumericCell(bv)) {
+                            return (Number(String(av).replace(/,/g, '')) - Number(String(bv).replace(/,/g, ''))) * sign;
+                          }
+                          return String(av ?? '').localeCompare(String(bv ?? '')) * sign;
+                        });
+                      }
+                      const pageCount = Math.max(1, Math.ceil(rowsView.length / TABLE_PAGE_SIZE));
+                      const page = Math.min(tablePage, pageCount - 1);
+                      const pageRows = rowsView.slice(page * TABLE_PAGE_SIZE, (page + 1) * TABLE_PAGE_SIZE);
+                      const toggleSort = (ci: number) => {
+                        setTablePage(0);
+                        setTableSort(prev => prev?.col === ci ? (prev.dir === 'asc' ? { col: ci, dir: 'desc' } : null) : { col: ci, dir: 'asc' });
+                      };
+                      const renderCell = (cell: string) => {
+                        const s = String(cell ?? '').trim();
+                        if (/^under[\s-]*deck$/i.test(s)) return <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">{s}</span>;
+                        if (/^on[\s-]*deck$/i.test(s)) return <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">{s}</span>;
+                        return cell;
+                      };
+                      return (
+                        <div className="bg-white border border-[#DCE5F5] rounded-2xl overflow-hidden">
+                          {/* Toolbar */}
+                          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-[#DCE5F5] flex-wrap">
+                            <h3 className="text-base font-semibold text-slate-800">Results</h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#E8EFFD] text-[#2563EB] text-xs font-semibold">
+                              {rowsView.length} records
+                            </span>
+                            <div className="relative ml-auto w-full sm:w-64">
+                              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={tableFilter}
+                                onChange={e => { setTableFilter(e.target.value); setTablePage(0); }}
+                                placeholder="Filter rows..."
+                                className="w-full pl-9 pr-3 py-1.5 text-sm bg-[#F5F8FD] border border-[#DCE5F5] rounded-lg outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
+                              />
+                            </div>
+                          </div>
+                          {/* Table */}
+                          <div className="overflow-auto" style={{ maxHeight: 'calc(100vh - 260px)', scrollbarColor: '#93c5fd #f1f1f1' }}>
+                            <table className="min-w-full table-auto text-sm whitespace-nowrap border-collapse">
+                              <thead className="sticky top-0 z-10 bg-[#2563EB]">
+                                <tr>
+                                  {columns.map((col, i) => (
+                                    <th key={i} className={`px-4 py-3 text-xs font-semibold text-white uppercase tracking-wide ${numericCols[i] ? 'text-right' : 'text-left'}`}>
+                                      <button onClick={() => toggleSort(i)} className={`inline-flex items-center gap-1 hover:text-blue-100 ${numericCols[i] ? 'flex-row-reverse' : ''}`}>
+                                        {translatedCxoResultColumns[i] || col}
+                                        {tableSort?.col === i
+                                          ? (tableSort.dir === 'asc' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)
+                                          : <ChevronsUpDown className="w-3.5 h-3.5 opacity-60" />}
+                                      </button>
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {pageRows.length > 0
+                                  ? pageRows.map((row, ri) => (
+                                      <tr key={ri} className={`${ri % 2 === 0 ? 'bg-white' : 'bg-[#F5F8FD]'} hover:bg-[#E8EFFD]`}>
+                                        {row.map((cell, ci) => (
+                                          <td key={ci} className={`px-4 py-2.5 border-b border-[#EEF2FA] text-slate-700 ${numericCols[ci] ? 'text-right tabular-nums' : 'text-left'}`}>{renderCell(cell)}</td>
+                                        ))}
+                                      </tr>
+                                    ))
+                                  : <tr><td colSpan={columns.length} className="text-center p-6 text-slate-400">{q ? `No rows match "${tableFilter}".` : 'No data available.'}</td></tr>}
+                              </tbody>
+                            </table>
+                          </div>
+                          {/* Pager */}
+                          <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-[#DCE5F5] text-xs text-slate-500">
+                            <span>
+                              {rowsView.length === 0 ? '0 of 0' : `${page * TABLE_PAGE_SIZE + 1}–${Math.min((page + 1) * TABLE_PAGE_SIZE, rowsView.length)} of ${rowsView.length}`}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button onClick={() => setTablePage(Math.max(0, page - 1))} disabled={page === 0}
+                                className="w-8 h-8 flex items-center justify-center rounded-lg border border-[#DCE5F5] bg-white hover:bg-[#E8EFFD] disabled:opacity-40 disabled:cursor-not-allowed">
+                                <ChevronLeft className="w-4 h-4" />
+                              </button>
+                              <span className="font-medium text-slate-700">Page {page + 1} of {pageCount}</span>
+                              <button onClick={() => setTablePage(Math.min(pageCount - 1, page + 1))} disabled={page >= pageCount - 1}
+                                className="w-8 h-8 flex items-center justify-center rounded-lg border border-[#DCE5F5] bg-white hover:bg-[#E8EFFD] disabled:opacity-40 disabled:cursor-not-allowed">
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      ) : (
-                        <div className="text-sm text-gray-400 p-4 bg-white rounded-xl shadow-sm">No charts found.</div>
-                      )
-                    )}
-                  </div>
+                      );
+                    })() : (
+                      <div className="text-sm text-slate-400 p-5 bg-white border border-[#DCE5F5] rounded-2xl">No table data found.</div>
+                    )
+                  )}
+
+                  {activeTab === 'charts' && (
+                    runResult.charts && runResult.charts.length > 0 ? (
+                      <div id="cxo-charts-grid" className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                        {runResult.charts.map((chart: ChartData, i: number) => {
+                          if (!['bar', 'pie', 'line'].includes(chart.chart_type)) return null;
+                          return (
+                            <div key={i} className="relative bg-white border border-[#DCE5F5] rounded-2xl p-5 flex flex-col">
+                              <h5 className="text-sm font-semibold text-slate-800 text-center mb-3">
+                                {chart.chart_type.charAt(0).toUpperCase() + chart.chart_type.slice(1)} Chart
+                              </h5>
+                              <button
+                                onClick={() => setExpandedChartIndex(i)}
+                                title="Expand"
+                                className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-[#2563EB] hover:bg-[#E8EFFD] transition-colors"
+                              >
+                                <Maximize2 className="w-4 h-4" />
+                              </button>
+                              <div style={{ height: '300px' }}>{renderChart(chart)}</div>
+                              {chart.insight && chart.insight.length > 0 && (
+                                <div className="mt-4 p-3.5 bg-[#F0F5FE] border border-[#DCE5F5] rounded-xl text-xs text-slate-600">
+                                  <p className="cxo-heading text-xs font-semibold text-[#1E3A8A] mb-1.5">Insights</p>
+                                  <ul className="list-disc pl-4 space-y-1">{chart.insight.map((ins, j) => <li key={j}>{ins}</li>)}</ul>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-slate-400 p-5 bg-white border border-[#DCE5F5] rounded-2xl">No charts found.</div>
+                    )
+                  )}
                 </div>
               )}
-
-              {showScrollTop && (
-    <button
-      onClick={handleScrollTop}
-      className="absolute bottom-6 right-6 bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-2 rounded-full shadow-lg transition-all z-50"
-    >
-      ↑ Top
-    </button>
-  )}
             </div>
-          </div>
 
-          {/* View Prompts — fixed to right edge, always horizontal */}
-          <button
-            onClick={handleViewPromptsClick}
-            className="fixed right-0 top-1/2 -translate-y-1/2 z-[60] bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xl transition-all px-4 py-2.5 rounded-l-lg whitespace-nowrap"
-          >
-            View Prompts
-          </button>
+            {showScrollTop && (
+              <button
+                onClick={handleScrollTop}
+                className="fixed bottom-6 right-6 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs px-4 py-2 rounded-full shadow-lg transition-all z-50"
+              >
+                ↑ Top
+              </button>
+            )}
+          </div>
         </div>
       )}
-       {/* {showScrollTop && (
-  <button
-    onClick={handleScrollTop}
-    className="fixed bottom-6 right-6 bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-2 rounded-full shadow-lg transition-all"
-  >
-    ↑ Top
-  </button>
-)} */}
 
-      {/* Prompts panel — fixed right overlay */}
-      {showPromptsModal && (
-        <div className="fixed top-0 right-0 h-full w-80 bg-white shadow-2xl border-l border-gray-200 flex flex-col z-[60] transition-transform duration-300">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gray-50 flex-shrink-0">
-            <h4 className="text-sm font-semibold text-gray-800">Prompts</h4>
-            <button onClick={handleClosePromptsModal} className="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
-          </div>
-          <div className="px-3 py-2 border-b border-gray-100 flex-shrink-0">
+      {/* Expanded chart */}
+      {showBoardModal && expandedChartIndex !== null && runResult?.charts?.[expandedChartIndex] && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-6 outline-none"
+          onClick={() => setExpandedChartIndex(null)}
+          tabIndex={-1}
+          ref={(el) => el?.focus()}
+          onKeyDown={(e) => {
+            const total = runResult.charts.length;
+            if (e.key === 'ArrowLeft' && total > 1) setExpandedChartIndex((expandedChartIndex - 1 + total) % total);
+            else if (e.key === 'ArrowRight' && total > 1) setExpandedChartIndex((expandedChartIndex + 1) % total);
+            else if (e.key === 'Escape') setExpandedChartIndex(null);
+          }}
+        >
+          <div className="bg-white rounded-2xl border border-[#DCE5F5] shadow-2xl w-full max-w-5xl max-h-[92vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-slate-800">
+                {runResult.charts[expandedChartIndex].chart_type.charAt(0).toUpperCase() + runResult.charts[expandedChartIndex].chart_type.slice(1)} Chart
+                {runResult.charts.length > 1 && (
+                  <span className="ml-2 text-sm font-medium text-slate-400">{expandedChartIndex + 1} / {runResult.charts.length}</span>
+                )}
+              </h3>
+              <button onClick={() => setExpandedChartIndex(null)} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <div className="relative">
-              <input
-                type="text"
-                placeholder="Search prompts..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                autoFocus
-                className="w-full py-1.5 px-3 pr-7 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
-              />
-              {searchTerm && (
-                <button onClick={() => setSearchTerm('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs">×</button>
+              <div style={{ height: '55vh' }} className={runResult.charts.length > 1 ? 'mx-12' : ''}>{renderChart(runResult.charts[expandedChartIndex])}</div>
+              {runResult.charts.length > 1 && (
+                <>
+                  <button
+                    onClick={() => setExpandedChartIndex((expandedChartIndex - 1 + runResult.charts.length) % runResult.charts.length)}
+                    className="absolute left-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white border border-[#DCE5F5] text-[#2563EB] shadow-sm flex items-center justify-center hover:bg-[#E8EFFD] transition-colors"
+                    title="Previous chart"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    onClick={() => setExpandedChartIndex((expandedChartIndex + 1) % runResult.charts.length)}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white border border-[#DCE5F5] text-[#2563EB] shadow-sm flex items-center justify-center hover:bg-[#E8EFFD] transition-colors"
+                    title="Next chart"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
               )}
             </div>
-          </div>
-          <div className="flex-1 overflow-y-auto px-3 py-2">
-            {promptsLoading ? (
-              <div className="flex justify-center items-center h-16">
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600" />
-              </div>
-            ) : error ? (
-              <p className="text-red-500 text-xs p-2">{error}</p>
-            ) : filteredPrompt.length === 0 ? (
-              <div className="text-center text-gray-400 text-xs p-3">
-                {searchTerm ? `No prompts found for "${searchTerm}"` : 'No prompts found for this board.'}
-                {searchTerm && <button onClick={() => setSearchTerm('')} className="block mx-auto mt-1 text-blue-600 hover:underline">Clear</button>}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {filteredPrompt.map((prompt: Prompt, index: number) => {
-                  const isGenerated = cxoGeneratedPromptIds.has(String(prompt.id));
-                  const gCount = filteredPrompt.slice(0, index).filter(p => cxoGeneratedPromptIds.has(String(p.id))).length + 1;
-                  const nCount = filteredPrompt.slice(0, index).filter(p => !cxoGeneratedPromptIds.has(String(p.id))).length + 1;
-                  const label = isGenerated ? `G${gCount}` : `${nCount}`;
-                  return (
-                    <div key={prompt.id || index} onClick={() => handlePromptClick(prompt)}
-                      className={`border rounded-lg p-3 cursor-pointer hover:bg-blue-50 transition-colors ${isGenerated ? 'border-blue-300 hover:border-blue-500' : 'border-gray-100 hover:border-blue-200'}`}>
-                      <div className="flex items-start gap-2">
-                        <span className={`text-xs font-bold flex-shrink-0 ${isGenerated ? 'text-blue-600' : 'text-blue-500'}`}>{label}.</span>
-                        <div>
-                          <h4 className="text-xs font-semibold text-gray-800 leading-snug">{translatedCxoTitles[prompt.id] || prompt.prompt_title}</h4>
-                          <p className="text-[10px] text-gray-500 mt-0.5 line-clamp-3 leading-relaxed">{translatedCxoTexts[prompt.id] || prompt.prompt_text}</p>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+            {(runResult.charts[expandedChartIndex].insight?.length ?? 0) > 0 && (
+              <div className="mt-5 p-4 bg-[#F0F5FE] border border-[#DCE5F5] rounded-xl text-sm text-slate-600">
+                <p className="cxo-heading text-sm font-semibold text-[#1E3A8A] mb-1.5">Insights</p>
+                <ul className="list-disc pl-5 space-y-1">{(runResult.charts[expandedChartIndex].insight ?? []).map((ins, j) => <li key={j}>{ins}</li>)}</ul>
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {/* View Prompts drawer */}
+      {showPromptsModal && (
+        <>
+          <div className="fixed inset-0 bg-black/10 z-[60]" onClick={handleClosePromptsModal} />
+          <div className="fixed top-0 right-0 h-full w-full sm:w-[500px] bg-white border-l border-[#DCE5F5] shadow-2xl flex flex-col z-[70]">
+            <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-[#DCE5F5] flex-shrink-0">
+              <div>
+                <h4 className="cxo-heading text-xl font-bold text-slate-800">Prompts</h4>
+                <p className="text-sm text-slate-500 mt-0.5">{prompts.length} prompt{prompts.length !== 1 ? 's' : ''} saved</p>
+              </div>
+              <button onClick={handleClosePromptsModal} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" title="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-6 py-4 flex-shrink-0">
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="Search prompts..."
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  autoFocus
+                  className="w-full pl-4 pr-9 py-3 text-sm bg-white border-2 border-[#BFD3F5] rounded-xl outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/10 placeholder:text-slate-400"
+                />
+                {searchTerm ? (
+                  <button onClick={() => setSearchTerm('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600" title="Clear">
+                    <X className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                )}
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-6 pb-6 pt-1">
+              {promptsLoading ? (
+                <div className="flex justify-center items-center h-16">
+                  <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-[#2563EB]" />
+                </div>
+              ) : error ? (
+                <p className="text-red-500 text-xs p-2">{error}</p>
+              ) : filteredPrompt.length === 0 ? (
+                <div className="text-center text-slate-400 text-sm p-4">
+                  {searchTerm ? `No prompts found for "${searchTerm}"` : 'No prompts found for this board.'}
+                  {searchTerm && <button onClick={() => setSearchTerm('')} className="block mx-auto mt-1 text-[#2563EB] hover:underline">Clear</button>}
+                </div>
+              ) : (
+                <div className="space-y-7">
+                  {filteredPrompt.map((prompt: Prompt, index: number) => {
+                    const isGenerated = cxoGeneratedPromptIds.has(String(prompt.id));
+                    const gCount = filteredPrompt.slice(0, index).filter(p => cxoGeneratedPromptIds.has(String(p.id))).length + 1;
+                    const nCount = filteredPrompt.slice(0, index).filter(p => !cxoGeneratedPromptIds.has(String(p.id))).length + 1;
+                    const label = isGenerated ? `G${gCount}` : `${nCount}`;
+                    const isSelected = selectedPrompt != null && String(selectedPrompt.id) === String(prompt.id);
+                    const header = headerFor(String(prompt.id)) || translatedCxoTitles[prompt.id] || prompt.prompt_title || '';
+                    const text = translatedCxoTexts[prompt.id] || prompt.prompt_text;
+                    return (
+                      <div key={prompt.id || index} className="relative pl-1 pb-3">
+                        {/* Chat-bubble card — zooms in slightly on hover */}
+                        <div
+                          onClick={() => handlePromptClick(prompt)}
+                          className={`relative rounded-2xl px-5 py-4 cursor-pointer transition-all duration-200 hover:scale-[1.03] hover:shadow-lg origin-left ${isSelected ? 'bg-[#2563EB] text-white shadow-md' : 'bg-[#EEF4FF] hover:bg-[#E3ECFD]'}`}
+                        >
+                          <h4 className={`text-base font-semibold leading-snug ${isSelected ? 'text-white' : 'text-slate-800'}`}>{header || text}</h4>
+                          {header && (
+                            <p className={`text-sm mt-1.5 line-clamp-3 leading-relaxed ${isSelected ? 'text-blue-50' : 'text-slate-500'}`}>{text}</p>
+                          )}
+                          <div className={`flex items-center justify-between gap-2 mt-3 text-xs ${isSelected ? 'text-blue-100' : 'text-slate-400'}`}>
+                            <span className="truncate">Created by {prompt.user_name || 'Unknown'}</span>
+                            <span className={`font-semibold flex-shrink-0 ${isSelected ? 'text-white' : 'text-[#2563EB]'}`}>{isSelected ? 'In use' : 'Use prompt'}</span>
+                          </div>
+                          {/* bubble tail */}
+                          <span className={`absolute -bottom-2 left-10 w-4 h-4 rotate-45 ${isSelected ? 'bg-[#2563EB]' : 'bg-[#EEF4FF]'}`} />
+                        </div>
+                        {/* number badge, bottom-left */}
+                        <div className={`absolute -bottom-1 -left-1 w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold border-2 border-white shadow-sm ${isSelected ? 'bg-[#2563EB] text-white' : 'bg-white text-slate-700 ring-1 ring-[#DCE5F5]'}`}>
+                          {label}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
       )}
 
       {/* Download Report Modal */}

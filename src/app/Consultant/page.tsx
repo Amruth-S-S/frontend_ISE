@@ -188,7 +188,7 @@ export default function Page() {
                 {/* Cards */}
                 <div className="consultant-cards-container">
                     {/* Consultant Card */}
-                    <div className="consultant-card" onClick={goToConsultantScreen}>
+                    <div className="consultant-card" role="button" tabIndex={0} onClick={goToConsultantScreen} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && goToConsultantScreen()}>
                         <h2 className="consultant-card-title">Consultant Panel</h2>
                         <div className="consultant-card-icon">
                             <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" width="90" height="90">
@@ -201,10 +201,12 @@ export default function Page() {
                                 <rect x="45" y="28" width="10" height="14" rx="2" fill="#93c5fd" />
                             </svg>
                         </div>
+                        <p className="consultant-card-desc">Build boards, manage prompts and tables, and prepare reports for clients.</p>
+                        <span className="consultant-card-open">Open panel <span aria-hidden="true">&rarr;</span></span>
                     </div>
 
                     {/* CXO Card */}
-                    <div className="consultant-card" onClick={goToCXOScreen}>
+                    <div className="consultant-card" role="button" tabIndex={0} onClick={goToCXOScreen} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && goToCXOScreen()}>
                         <h2 className="consultant-card-title">CXO Panel</h2>
                         <div className="consultant-card-icon">
                             <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" width="90" height="90">
@@ -216,6 +218,8 @@ export default function Page() {
                                 <path d="M70 28 l3 3 6-6" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
                             </svg>
                         </div>
+                        <p className="consultant-card-desc">Ask questions about your data and see answers as messages, tables and charts.</p>
+                        <span className="consultant-card-open">Open panel <span aria-hidden="true">&rarr;</span></span>
                     </div>
                 </div>
             </main>

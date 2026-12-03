@@ -922,9 +922,9 @@ export default function LiveData() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-all duration-200 text-xs whitespace-nowrap text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+        className="flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-medium transition-all duration-200 text-xs whitespace-nowrap bg-gray-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
       >
-        <FaDatabase size={11} className="text-blue-500" />
+        <FaDatabase size={11} className="flex-shrink-0" />
         Live Data
       </button>
       {open && <LiveDataModal onClose={() => setOpen(false)} />}

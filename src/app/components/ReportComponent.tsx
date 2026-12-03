@@ -1,4 +1,5 @@
 'use client';
+import { RowsSkeleton } from './Skeletons';
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
@@ -222,7 +223,7 @@ function QuickSelectDropdown({
         onClick={() => { setSearch(''); setOpen(v => !v); }}
         className={`flex items-center justify-between gap-1.5 px-2.5 py-1 text-xs border rounded focus:outline-none bg-white transition-colors ${
           active
-            ? 'border-violet-400 text-violet-700 font-medium'
+            ? 'border-blue-400 text-blue-700 font-medium'
             : 'border-gray-200 text-gray-500 hover:border-gray-300'
         }`}
         style={{ minWidth: 110 }}
@@ -245,7 +246,7 @@ function QuickSelectDropdown({
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search…"
-                className="w-full pl-6 pr-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-violet-400"
+                className="w-full pl-6 pr-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-400"
               />
             </div>
           </div>
@@ -509,10 +510,7 @@ function DataTable({
 
       {/* ── Body ── */}
       {loading ? (
-        <div className="flex items-center justify-center py-14 text-gray-400 flex-1">
-          <FaSync className="animate-spin mr-2" size={14} />
-          <span className="text-sm">Loading data…</span>
-        </div>
+        <div className="flex-1"><RowsSkeleton rows={6} cols={5} /></div>
       ) : rows.length === 0 ? (
         <p className="text-center py-10 text-sm text-gray-400 flex-1">No data returned</p>
       ) : (
@@ -534,21 +532,21 @@ function DataTable({
                   ))}
                 </tr>
                 {/* ── Per-column filter row (always visible) ── */}
-                <tr className="bg-violet-50/60">
-                  <th className="px-2 py-1 sticky top-[33px] left-0 z-30 bg-violet-50/60">
+                <tr className="bg-blue-50/60">
+                  <th className="px-2 py-1 sticky top-[33px] left-0 z-30 bg-blue-50/60">
                     {activeColFilters > 0 && (
                       <button onClick={() => setColFilters({})} title="Clear all column filters"
-                        className="text-[9px] text-violet-500 hover:text-violet-700">✕</button>
+                        className="text-[9px] text-blue-500 hover:text-blue-700">✕</button>
                     )}
                   </th>
                   {columns.map(col => (
-                    <th key={col} className="px-1.5 py-1 sticky top-[33px] z-20 bg-violet-50/60">
+                    <th key={col} className="px-1.5 py-1 sticky top-[33px] z-20 bg-blue-50/60">
                       <input
                         type="text"
                         value={colFilters[col] || ''}
                         onChange={e => { setColFilters(f => ({ ...f, [col]: e.target.value })); setPage(1); }}
                         placeholder="Filter…"
-                        className="w-full px-1.5 py-0.5 text-[10px] border border-violet-200 rounded focus:outline-none focus:ring-1 focus:ring-violet-400 bg-white"
+                        className="w-full px-1.5 py-0.5 text-[10px] border border-blue-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white"
                       />
                     </th>
                   ))}
@@ -916,8 +914,8 @@ function MultiSelectDropdown({
     <div className="relative" ref={ref}>
       <button type="button" disabled={disabled || loading}
         onClick={() => setOpen(v => !v)}
-        className={`w-full flex items-center justify-between border rounded px-2 py-1 text-xs bg-gray-50 focus:outline-none focus:ring-1 focus:ring-violet-400 disabled:opacity-40 ${
-          selected.length > 0 ? 'border-violet-400 text-violet-700' : 'border-gray-200 text-gray-500'
+        className={`w-full flex items-center justify-between border rounded px-2 py-1 text-xs bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:opacity-40 ${
+          selected.length > 0 ? 'border-blue-400 text-blue-700' : 'border-gray-200 text-gray-500'
         }`}>
         <span className="truncate">
           {loading ? 'Loading values…'
@@ -940,11 +938,11 @@ function MultiSelectDropdown({
           <div className="p-1.5 border-b border-gray-100">
             <input autoFocus type="text" value={search} onChange={e => setSearch(e.target.value)}
               placeholder="Search values…"
-              className="w-full px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-violet-400" />
+              className="w-full px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-400" />
           </div>
           {selected.length > 0 && (
             <div className="px-2 py-1 border-b border-gray-100 flex items-center justify-between">
-              <span className="text-[10px] text-violet-600 font-semibold">{selected.length} selected</span>
+              <span className="text-[10px] text-blue-600 font-semibold">{selected.length} selected</span>
               <button onClick={() => onChange([])} className="text-[10px] text-red-500 hover:text-red-700 font-medium">Clear all</button>
             </div>
           )}
@@ -952,9 +950,9 @@ function MultiSelectDropdown({
             {filtered.length === 0
               ? <p className="text-xs text-gray-400 text-center py-3">No values found</p>
               : filtered.map(val => (
-                  <label key={val} className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-violet-50 cursor-pointer">
+                  <label key={val} className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-blue-50 cursor-pointer">
                     <input type="checkbox" checked={selected.includes(val)} onChange={() => toggle(val)}
-                      className="w-3 h-3 accent-violet-600 flex-shrink-0" />
+                      className="w-3 h-3 accent-blue-600 flex-shrink-0" />
                     <span className="text-xs text-gray-700 truncate">{val}</span>
                   </label>
                 ))
@@ -1512,26 +1510,30 @@ export default function ReportComponent() {
 
   // ════════════════════════════════════════════════════════════
   return (
-    <div className="w-full bg-gray-50">
+    <div className="w-full">
 
       {/* ── Page Header ─────────────────────────────────────── */}
-      <div className="w-full bg-white border-b border-gray-200">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+      {/* No max-w-[1400px]/mx-auto here (removed) — every sibling tab
+          (Manage Tables, Manage Prompts, …) stretches edge to edge, so the
+          capped/centered width here was the one tab that looked different
+          on a wide screen, with empty gray margins down both sides. */}
+      <div className="w-full">
+        <div className="px-3 sm:px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center flex-shrink-0">
-              <FaFileAlt className="text-indigo-600" size={16} />
+            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+              <FaFileAlt className="text-blue-600" size={16} />
             </div>
             <div>
-              <h2 className="text-base font-bold text-gray-800">Reports</h2>
-              <p className="text-xs text-gray-500">
-                {tablesLoading ? 'Loading tables…' : tables.length > 0 ? `${tables.length} tables available · click any to load its data` : 'No tables available'}
-              </p>
+              <span className="text-lg font-bold text-gray-900 block leading-tight">Reports</span>
+              <span className="text-xs text-gray-500">
+                {tablesLoading ? 'Loading…' : tables.length > 0 ? `${tables.length} tables · click any to load its data` : 'No tables available'}
+              </span>
             </div>
           </div>
           <button
             onClick={fetchTables}
             disabled={tablesLoading}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-gray-600 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-gray-50 hover:text-gray-800 transition-colors disabled:opacity-60 flex-shrink-0"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-gray-700 bg-white border border-gray-300 rounded-full hover:border-blue-400 hover:bg-blue-50 transition-all disabled:opacity-60"
           >
             <FaSync size={11} className={tablesLoading ? 'animate-spin' : ''} />
             Refresh
@@ -1539,18 +1541,16 @@ export default function ReportComponent() {
         </div>
       </div>
 
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 space-y-3">
+      <div className="px-3 sm:px-4 py-3 space-y-3">
 
         {/* ── Table Selector — compact single row ─────────── */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-4 py-3 flex items-center gap-3 flex-wrap">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-4 py-3 flex items-center gap-4 flex-wrap">
           {/* Label */}
           <div className="flex items-center gap-2 flex-shrink-0">
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 flex items-center justify-center">
-              <FaTable className="text-indigo-600" size={12} />
-            </div>
-            <span className="text-sm font-semibold text-gray-700">Available Tables</span>
+            <FaTable className="text-blue-600" size={14} />
+            <span className="text-sm font-bold text-gray-800">Available Tables</span>
             {!tablesLoading && tables.length > 0 && (
-              <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[11px] rounded-full font-semibold">
+              <span className="px-2.5 py-0.5 bg-blue-100 text-blue-700 text-xs rounded-full font-bold">
                 {tables.length}
               </span>
             )}
@@ -1568,29 +1568,29 @@ export default function ReportComponent() {
           />
 
           {/* Rows limit */}
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            <span className="text-[10px] text-gray-500 whitespace-nowrap">Rows limit:</span>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span className="text-xs text-gray-500 whitespace-nowrap">Rows limit:</span>
             <input
               type="number" value={limit} min={1} max={10000}
               onChange={e => setLimit(Math.max(1, Number(e.target.value)))}
-              className="w-16 border border-gray-300 rounded px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-indigo-400"
+              className="w-20 border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-blue-400"
             />
           </div>
 
           {/* Currently loaded indicator */}
           {selectedTable && (
-            <div className="flex items-center gap-1.5 flex-shrink-0">
+            <div className="flex items-center gap-2 flex-shrink-0 bg-blue-50 border border-blue-200 rounded-full pl-3 pr-2 py-1.5">
               {tableLoading
-                ? <FaSync size={10} className="animate-spin text-indigo-500" />
-                : <FaCheckSquare size={11} className="text-indigo-600" />
+                ? <FaSync size={11} className="animate-spin text-blue-500" />
+                : <FaCheckSquare size={12} className="text-blue-600" />
               }
-              <span className="text-xs font-medium text-indigo-700">{selectedTable}</span>
+              <span className="text-sm font-bold text-blue-700">{selectedTable}</span>
               <button onClick={() => {
                 setSelectedTable(null); setTableRows([]); setTableColumns([]);
                 setMonthlyRows(null); setOutstandingRows(null); setLedgerNames([]);
                 setShowFilters(false);
-              }} className="text-gray-400 hover:text-red-400 transition-colors">
-                <FaTimes size={10} />
+              }} className="text-blue-400 hover:text-red-500 transition-colors p-0.5">
+                <FaTimes size={11} />
               </button>
             </div>
           )}
@@ -1598,38 +1598,38 @@ export default function ReportComponent() {
 
         {/* ── Inline Filter Panel ───────────────────────────── */}
         {selectedTable && showFilters && (
-          <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             {/* Header */}
-            <div className="px-3 py-2 bg-gradient-to-r from-blue-600 to-blue-500 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FaSearch className="text-white/80" size={11} />
-                <span className="text-xs font-semibold text-white">Filters</span>
+            <div className="px-4 py-3 bg-gradient-to-r from-blue-600 to-purple-500 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FaSearch className="text-white/80" size={13} />
+                <span className="text-sm font-bold text-white">Filters</span>
                 {activeFilterCount > 0 && (
-                  <span className="px-1.5 py-0.5 bg-white/25 text-white text-[10px] rounded-full font-bold">
+                  <span className="px-2 py-0.5 bg-white/25 text-white text-xs rounded-full font-bold">
                     {activeFilterCount} active
                   </span>
                 )}
-                <span className="text-white/60 text-[10px]">— {selectedTable}</span>
+                <span className="text-white/70 text-xs">— {selectedTable}</span>
               </div>
               <button onClick={() => setShowFilters(false)}
-                className="p-1 text-white/60 hover:text-white rounded transition-colors">
-                <FaTimes size={11} />
+                className="p-1.5 text-white/70 hover:text-white hover:bg-white/10 rounded-full transition-colors">
+                <FaTimes size={13} />
               </button>
             </div>
 
             {/* Filter body */}
-            <div className="p-3 grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-4 gap-4">
 
               {/* ── Columns selector — shown first ── */}
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 inline-block" />Columns
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />Columns
                   {filters.selectedColumns.length > 0 && (
-                    <span className="ml-auto text-[9px] bg-indigo-100 text-indigo-700 px-1 rounded-full font-bold">{filters.selectedColumns.length} selected</span>
+                    <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-bold">{filters.selectedColumns.length} selected</span>
                   )}
                 </p>
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block">
+                  <label className="text-xs text-gray-500 mb-1 block">
                     Select columns to fetch
                     <span className="ml-1 text-gray-400">(empty = all)</span>
                   </label>
@@ -1640,7 +1640,7 @@ export default function ReportComponent() {
                     disabled={tableColumns.length === 0}
                   />
                   {filters.selectedColumns.length > 0 && (
-                    <p className="text-[9px] text-indigo-600 mt-0.5 truncate">
+                    <p className="text-[10px] text-blue-600 mt-1 truncate">
                       {filters.selectedColumns.join(', ')}
                     </p>
                   )}
@@ -1648,25 +1648,25 @@ export default function ReportComponent() {
               </div>
 
               {/* Value Filter */}
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-violet-500 inline-block" />Value Filter
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />Value Filter
                 </p>
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block">Filter Column</label>
+                  <label className="text-xs text-gray-500 mb-1 block">Filter Column</label>
                   <select value={filters.filterColumn}
                     onChange={e => setFilters(f => ({ ...f, filterColumn: e.target.value, filterValues: [] }))}
-                    className="w-full border border-gray-200 rounded px-2 py-1 text-xs text-gray-700 bg-gray-50 focus:outline-none focus:ring-1 focus:ring-violet-400">
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
                     <option value="">— none —</option>
                     {tableColumns.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block flex items-center gap-1">
+                  <label className="text-xs text-gray-500 mb-1 block flex items-center gap-1">
                     Filter Values
-                    {uniqueLoading && <FaSync size={8} className="animate-spin text-violet-400" />}
+                    {uniqueLoading && <FaSync size={9} className="animate-spin text-blue-400" />}
                     {filters.filterValues.length > 0 && (
-                      <span className="ml-auto text-[9px] bg-violet-100 text-violet-700 px-1 rounded-full font-bold">{filters.filterValues.length} selected</span>
+                      <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-bold">{filters.filterValues.length} selected</span>
                     )}
                   </label>
                   <MultiSelectDropdown
@@ -1677,7 +1677,7 @@ export default function ReportComponent() {
                     disabled={!filters.filterColumn}
                   />
                   {filters.filterValues.length > 0 && (
-                    <p className="text-[9px] text-violet-600 mt-0.5 truncate">
+                    <p className="text-[10px] text-blue-600 mt-1 truncate">
                       API: {filters.filterValues.join(',')}
                     </p>
                   )}
@@ -1685,15 +1685,15 @@ export default function ReportComponent() {
               </div>
 
               {/* Date Range + Month Quick-Select */}
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />Date Range
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />Date Range
                 </p>
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block">Date Column</label>
+                  <label className="text-xs text-gray-500 mb-1 block">Date Column</label>
                   <select value={filters.dateColumn}
                     onChange={e => setFilters(f => ({ ...f, dateColumn: e.target.value, fromDate: '', toDate: '' }))}
-                    className="w-full border border-gray-200 rounded px-2 py-1 text-xs text-gray-700 bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-400">
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
                     <option value="">— none —</option>
                     {tableColumns.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
@@ -1709,39 +1709,40 @@ export default function ReportComponent() {
               </div>
 
               {/* Save to DB */}
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />Save to DB
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />Save to DB
                 </p>
-                {/* Save to DB */}
                 <div className="pt-1 border-t border-gray-100">
-                  <label className="flex items-center gap-2 cursor-pointer">
+                  <label className="flex items-center gap-2.5 cursor-pointer">
                     <div
                       onClick={() => setFilters(f => ({ ...f, saveToDb: !f.saveToDb }))}
-                      className={`w-8 h-4 rounded-full transition-colors relative flex-shrink-0 cursor-pointer ${filters.saveToDb ? 'bg-emerald-500' : 'bg-gray-300'}`}
+                      className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 cursor-pointer ${filters.saveToDb ? 'bg-blue-600' : 'bg-gray-300'}`}
                     >
-                      <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-transform ${filters.saveToDb ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                      <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${filters.saveToDb ? 'translate-x-4' : 'translate-x-0.5'}`} />
                     </div>
-                    <div className="flex items-center gap-1">
-                      <FaDatabase size={9} className={filters.saveToDb ? 'text-emerald-600' : 'text-gray-400'} />
-                      <span className="text-[10px] font-semibold text-gray-600">Save result to DB</span>
+                    <div className="flex items-center gap-1.5">
+                      <FaDatabase size={11} className={filters.saveToDb ? 'text-blue-600' : 'text-gray-400'} />
+                      <span className="text-xs font-bold text-gray-700">Save result to DB</span>
                     </div>
                   </label>
-                  {filters.saveToDb && (
-                    <div className="mt-1.5">
-                      <label className="text-[10px] text-gray-500 mb-0.5 block">Save as table name</label>
-                      <div className="flex gap-1">
+                  {filters.saveToDb ? (
+                    <div className="mt-2">
+                      <label className="text-xs text-gray-500 mb-1 block">Save as table name</label>
+                      <div className="flex gap-1.5">
                         <input
                           type="text"
                           value={filters.saveTableName}
                           onChange={e => setFilters(f => ({ ...f, saveTableName: e.target.value }))}
                           placeholder="e.g. filtered_advance_2026"
-                          className="flex-1 border border-emerald-300 rounded px-2 py-1 text-xs text-gray-700 bg-emerald-50 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+                          className="flex-1 border border-blue-300 rounded-lg px-3 py-2 text-sm text-gray-700 bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-400"
                         />
-                        <FaSave size={12} className="self-center text-emerald-500 flex-shrink-0" />
+                        <FaSave size={14} className="self-center text-blue-500 flex-shrink-0" />
                       </div>
-                      <p className="text-[9px] text-gray-400 mt-0.5">Applied on next Apply click</p>
+                      <p className="text-[10px] text-gray-400 mt-1">Applied on next Apply click</p>
                     </div>
+                  ) : (
+                    <p className="text-xs text-gray-400 mt-2">Stores the filtered result as a new table on this board.</p>
                   )}
                 </div>
               </div>
@@ -1757,7 +1758,7 @@ export default function ReportComponent() {
                   </span>
                 )}
                 {filters.filterColumn && filters.filterValues.length > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-100 text-violet-700 text-[10px] rounded-full font-medium">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 text-[10px] rounded-full font-medium">
                     {filters.filterColumn} = {filters.filterValues.length === 1 ? `"${filters.filterValues[0]}"` : `${filters.filterValues.length} values`}
                     <button onClick={() => setFilters(f => ({ ...f, filterColumn: '', filterValues: [] }))}><FaTimes size={8} /></button>
                   </span>
@@ -1778,19 +1779,19 @@ export default function ReportComponent() {
             )}
 
             {/* ── Bottom action bar ── */}
-            <div className="px-3 py-2.5 border-t border-gray-100 bg-gray-50 flex items-center justify-center gap-3">
+            <div className="px-4 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-center gap-3">
               <button
                 onClick={handleResetFilters}
-                className="flex items-center gap-1.5 px-5 py-1.5 text-xs font-medium text-gray-600 bg-white border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors"
+                className="flex items-center gap-1.5 px-6 py-2 text-sm font-bold text-gray-700 bg-white border border-gray-300 rounded-full hover:bg-gray-100 transition-colors"
               >
-                <FaSync size={9} /> Reset
+                <FaSync size={11} /> Reset
               </button>
               <button
                 onClick={handleApplyFilters}
                 disabled={tableLoading}
-                className="flex items-center gap-1.5 px-6 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-60 shadow-sm"
+                className="flex items-center gap-1.5 px-7 py-2 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors disabled:opacity-60 shadow-sm"
               >
-                <FaPlay size={9} /> Apply
+                <FaPlay size={11} /> Apply
               </button>
             </div>
           </div>
@@ -1798,12 +1799,12 @@ export default function ReportComponent() {
 
         {/* ── Empty state — nothing selected yet ──────────────── */}
         {!selectedTable && !tablesLoading && (
-          <div className="bg-white rounded-xl border border-gray-200 shadow-sm py-16 flex flex-col items-center justify-center text-center">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
-              <FaTable className="text-indigo-400" size={22} />
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm py-16 flex flex-col items-center justify-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center mb-4">
+              <FaTable className="text-blue-500" size={22} />
             </div>
-            <h3 className="text-sm font-semibold text-gray-700 mb-1">No table selected</h3>
-            <p className="text-xs text-gray-400 max-w-xs">
+            <h3 className="text-base font-semibold text-slate-700 mb-1">No table selected</h3>
+            <p className="text-sm text-slate-400 max-w-xs">
               Choose a table from the dropdown above to load its data and start exploring.
             </p>
           </div>
@@ -1822,7 +1823,7 @@ export default function ReportComponent() {
             headerActions={!tableLoading && tableRows.length > 0 ? (
               <div className="flex items-center gap-1.5">
                 {/* <button onClick={() => { setMonthlyRows(null); setShowResultModal(null); setActiveModal('monthly'); }}
-                  className="flex items-center gap-1 px-2 py-1 bg-violet-600 text-white text-xs rounded hover:bg-violet-700 transition-colors whitespace-nowrap">
+                  className="flex items-center gap-1 px-2 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 transition-colors whitespace-nowrap">
                   <FaCalendarAlt size={9} /> Monthly Provision
                 </button> */}
                 {/* <button onClick={() => { setOutstandingRows(null); setShowResultModal(null); setActiveModal('outstanding'); }}

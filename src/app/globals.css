@@ -53,3 +53,9 @@ body {
 /* html {
     zoom: 0.9;
 } */
+/* Tab strip horizontal scrollbar (Container / GroupContainer) */
+.tabs-scroll { scrollbar-width: thin; scrollbar-color: #1E3A8A #EEF2FA; }
+.tabs-scroll::-webkit-scrollbar { height: 8px; }
+.tabs-scroll::-webkit-scrollbar-track { background: #EEF2FA; border-radius: 9999px; }
+.tabs-scroll::-webkit-scrollbar-thumb { background: #1E3A8A; border-radius: 9999px; }
+.tabs-scroll::-webkit-scrollbar-thumb:hover { background: #2563EB; }
