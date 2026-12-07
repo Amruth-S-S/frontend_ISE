@@ -638,14 +638,20 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
     setSavingField(true);
     try {
       if (field.originalFieldName && field.originalFieldName !== "") {
-        // UPDATE — PUT /api/master-data/{id}/fields/{field_name}
+        // UPDATE — PUT /api/master-data/{settings_id}/fields/{field_name}
+        // Body per the API docs: { field_description, field_value, is_required }.
+        // The field name is the URL key — this endpoint can't rename a field.
+        if (field.fieldName.trim() !== field.originalFieldName) {
+          showToast("Field name can't be changed here — delete the field and add it again with the new name", "error");
+          return;
+        }
+        // field_value supports arrays: "a, b, c" is sent as ["a", "b", "c"]
+        const rawValue = (field.fieldValue ?? "").toString();
+        const parts = rawValue.split(",").map((v) => v.trim()).filter(Boolean);
         const body = {
-          new_field_name: field.fieldName,
-          new_field_description: field.fieldDescription,
-          new_field_datatype: field.fieldType,
-          new_field_value: field.fieldValue,
-          new_field_length: parseInt(field.fieldLength) || 0,
-          new_is_required: false,
+          field_description: field.fieldDescription,
+          field_value: parts.length > 1 ? parts : rawValue.trim(),
+          is_required: false,
         };
         const res = await fetch(
           `${API_BASE_URL}/api/master-data/${tableId}/fields/${encodeURIComponent(field.originalFieldName)}`,
@@ -658,7 +664,14 @@ const ExcelTableComponent = ({ boardId }: ExcelTableComponentProps) => {
             body: JSON.stringify(body),
           },
         );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(
+            typeof err.detail === "string"
+              ? err.detail
+              : err.detail?.[0]?.msg || err.message || `HTTP ${res.status}`,
+          );
+        }
         showToast("Field updated!", "success");
       } else {
         // ✅ API requires fields wrapped in a "fields" array
