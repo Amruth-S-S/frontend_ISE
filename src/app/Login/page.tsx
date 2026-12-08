@@ -828,7 +828,7 @@ export default function Login() {
               {/* Row 4: Mobile Number (full width) */}
               <div style={{ gridColumn: 'span 2' }}>
                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#374151', marginBottom: '3px', textAlign: 'left' }}>
-                  Mobile Number <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: '10px' }}>(Optional)</span>
+                  Mobile Number <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: '10px' }}></span>
                 </label>
                 <input type="tel" placeholder="Mobile Number" value={signupPhone} onChange={e => setSignupPhone(e.target.value)}
                   style={{ width: '100%', padding: '6px 8px', border: '1px solid #ddd', borderRadius: '6px', fontSize: '12px', boxSizing: 'border-box' }} />
