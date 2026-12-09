@@ -952,8 +952,13 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
               </div>
             )}
             {!isMobile && (
-              <button onClick={toggleSidebar} className="p-2 text-black hover:bg-blue-700/50 focus:outline-none rounded-lg transition-all duration-200 hover:scale-105 flex-shrink-0">
-                {isSidebarOpen ? <ChevronLeft className="w-4 h-4 text-black" /> : <ChevronRight className="w-4 h-4" />}
+              <button
+                onClick={toggleSidebar}
+                title={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+                aria-label={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+                className="w-8 h-8 flex items-center justify-center flex-shrink-0 rounded-full bg-white border border-gray-200 text-gray-700 shadow-md hover:shadow-lg hover:text-blue-600 hover:border-blue-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 transition-all duration-200 hover:scale-105"
+              >
+                {isSidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
               </button>
             )}
           </div>
