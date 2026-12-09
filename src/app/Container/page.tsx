@@ -329,6 +329,21 @@ export default function Page() {
   // const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isModallOpen, setIsModallOpen] = useState(false);
+
+  // "+ CSV-Object": board-scoped CSV upload in three steps
+  // 1) GET  /rbac/data-sources/board/{board_id}/upload-csv-url  -> session_url + gcs_path
+  // 2) PUT  the file straight to GCS with session_url (no data through our backend)
+  // 3) POST /rbac/data-sources/board/{board_id}/confirm-csv-upload (form) -> creates the records
+  const [isCsvUploadModalOpen, setIsCsvUploadModalOpen] = useState(false);
+  const [csvUploadFile, setCsvUploadFile] = useState<File | null>(null);
+  const [isUploadingCsv, setIsUploadingCsv] = useState(false);
+  const [stagedCsvUpload, setStagedCsvUpload] = useState<{ filename: string; gcsPath: string } | null>(null);
+  const [isCsvApproveModalOpen, setIsCsvApproveModalOpen] = useState(false);
+  const [approveSourceName, setApproveSourceName] = useState('');
+  const [approveTableName, setApproveTableName] = useState('');
+  const [approveTableDescription, setApproveTableDescription] = useState('');
+  const [approveMonthYear, setApproveMonthYear] = useState('');
+  const [isApprovingCsv, setIsApprovingCsv] = useState(false);
   type RunResult = {
     data: any;
     message: string[];
@@ -2403,6 +2418,158 @@ useEffect(() => {
     setFormData({ tableName: "", tableDescription: "" }); // Reset form data
   };
 
+
+  // ── "+ CSV-Object" flow ───────────────────────────────────────────────────
+  const getCsvUserOrgIds = (): { userId: string | null; orgId: string | null } => {
+    let userId: string | null = null;
+    let orgId: string | null = null;
+    try {
+      const stored = sessionStorage.getItem("currentUserData");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        userId = parsed.userId ? String(parsed.userId) : null;
+        orgId = parsed.orgId ? String(parsed.orgId) : null;
+      }
+    } catch { /* */ }
+    return { userId, orgId };
+  };
+
+  // The confirm API wants "MMYYYY" (e.g. "012024"), not "YYYY-MM-DD"
+  const toCsvMonthYear = (isoDate: string) => {
+    const [year, month] = isoDate.split("-");
+    return `${month}${year}`;
+  };
+
+  const handleOpenCsvUploadModal = () => {
+    setCsvUploadFile(null);
+    setIsCsvUploadModalOpen(true);
+  };
+
+  const handleCloseCsvUploadModal = () => {
+    setIsCsvUploadModalOpen(false);
+    setCsvUploadFile(null);
+  };
+
+  const handleSelectCsvUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = "";
+    if (!file) return;
+    setCsvUploadFile(file);
+  };
+
+  // Step 1 (get the upload session URL) + Step 2 (PUT the file straight to GCS)
+  const handleUploadCsv = async () => {
+    if (!csvUploadFile) { toast.error("Please choose a CSV file."); return; }
+    const { userId, orgId } = getCsvUserOrgIds();
+    if (!userId || !orgId || !boardId) { toast.error("Missing user/org/board context."); return; }
+
+    setIsUploadingCsv(true);
+    try {
+      const urlQs = new URLSearchParams({ filename: csvUploadFile.name, user_id: userId, org_id: orgId });
+      const urlRes = await fetch(
+        `${API_BASE_URL}/rbac/data-sources/board/${boardId}/upload-csv-url?${urlQs.toString()}`,
+        { headers: { Accept: "application/json", "X-API-Key": EXCEL_API_KEY } }
+      );
+      if (!urlRes.ok) {
+        const errText = await urlRes.text();
+        throw new Error(errText || `Failed to start upload (${urlRes.status})`);
+      }
+      const { gcs_path, session_url, content_type } = await urlRes.json();
+
+      // Step 2 -- PUT the bytes directly to storage.googleapis.com.
+      // GCS's finalize response can lack the CORS header, so the browser may report
+      // this as failed even though the file was written. Step 3 re-reads the file
+      // server-side, so it is the real check -- here we only log the error.
+      if (session_url) {
+        try {
+          const putRes = await fetch(session_url, {
+            method: "PUT",
+            headers: { "Content-Type": content_type || csvUploadFile.type || "text/csv" },
+            body: csvUploadFile,
+          });
+          if (!putRes.ok) throw new Error(`Upload to storage failed (HTTP ${putRes.status})`);
+        } catch (putError) {
+          console.warn(`PUT to storage for "${csvUploadFile.name}" was blocked/failed in the browser -- continuing to confirm, which verifies the file.`, putError);
+        }
+      }
+
+      toast.success(`"${csvUploadFile.name}" uploaded -- fill in the details to finish.`);
+      setStagedCsvUpload({ filename: csvUploadFile.name, gcsPath: gcs_path });
+      setApproveSourceName(csvUploadFile.name);
+      setApproveTableName(csvUploadFile.name);
+      setApproveTableDescription(csvUploadFile.name);
+      setApproveMonthYear(new Date().toISOString().slice(0, 10));
+      handleCloseCsvUploadModal();
+      setIsCsvApproveModalOpen(true);
+    } catch (error) {
+      console.error("CSV upload error:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to upload file.");
+    } finally {
+      setIsUploadingCsv(false);
+    }
+  };
+
+  const handleCloseCsvApproveModal = () => {
+    setIsCsvApproveModalOpen(false);
+    setStagedCsvUpload(null);
+    setApproveSourceName("");
+    setApproveTableName("");
+    setApproveTableDescription("");
+    setApproveMonthYear("");
+  };
+
+  // Step 3 -- confirm-csv-upload creates the table + data source records
+  const handleConfirmCsvUpload = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    if (!stagedCsvUpload) return;
+    if (!approveSourceName.trim()) { toast.error("Source Name is required."); return; }
+    if (!approveTableName.trim()) { toast.error("Table Name is required."); return; }
+    if (!approveMonthYear) { toast.error("Please select a month/year."); return; }
+
+    const { userId, orgId } = getCsvUserOrgIds();
+    if (!userId || !orgId || !boardId) { toast.error("Missing user/org/board context."); return; }
+
+    setIsApprovingCsv(true);
+    const loadingToast = toast.loading("Creating CSV-Object...");
+    try {
+      const confirmQs = new URLSearchParams({ user_id: userId, org_id: orgId });
+      const body = new URLSearchParams({
+        source_name: approveSourceName,
+        month_year: toCsvMonthYear(approveMonthYear),
+        table_name: approveTableName,
+        filename: stagedCsvUpload.filename,
+        gcs_path: stagedCsvUpload.gcsPath,
+      });
+      if (approveTableDescription) body.set("table_description", approveTableDescription);
+
+      const confirmRes = await fetch(
+        `${API_BASE_URL}/rbac/data-sources/board/${boardId}/confirm-csv-upload?${confirmQs.toString()}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Accept: "application/json",
+            "X-API-Key": EXCEL_API_KEY,
+          },
+          body: body.toString(),
+        }
+      );
+      if (!confirmRes.ok) {
+        const errText = await confirmRes.text();
+        throw new Error(errText || `Failed to confirm upload (${confirmRes.status})`);
+      }
+      toast.dismiss(loadingToast);
+      toast.success("CSV-Object created!");
+      handleCloseCsvApproveModal();
+      await fetchDataSources();
+    } catch (error) {
+      console.error("Confirm CSV upload error:", error);
+      toast.dismiss(loadingToast);
+      toast.error(error instanceof Error ? error.message : "Failed to create CSV-Object.");
+    } finally {
+      setIsApprovingCsv(false);
+    }
+  };
 
   const handleeCloseModal = () => {
     setIsModallOpen(false);
@@ -6248,10 +6415,10 @@ const SpeechRecognition =
                 </button>
                 <button
                   className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-                  onClick={() => !isViewer && handleeOpenModal()}
+                  onClick={() => !isViewer && handleOpenCsvUploadModal()}
                   disabled={isViewer}
                 >
-                  + Info-Object
+                  + CSV-Object
                 </button>
               </div>
             </div>
@@ -6516,7 +6683,7 @@ const SpeechRecognition =
                       {dataSources.length === 0 && rows.filter(r => !r.approval_status || r.approval_status === 'pending').length === 0 && (
                         <tr>
                           <td colSpan={6} className="px-4 py-8 text-center text-xs text-gray-500">
-                            No data sources or info-objects yet. Use "+ PG Table" or "+ Info-Object" to add.
+                            No data sources yet. Use "+ PG Table" or "+ CSV-Object" to add.
                           </td>
                         </tr>
                       )}
@@ -6965,6 +7132,119 @@ const SpeechRecognition =
                         className="flex-1 bg-gray-500 hover:bg-gray-700 text-white text-xs font-bold py-2 px-4 rounded focus:outline-none disabled:bg-gray-300 disabled:cursor-not-allowed"
                       >
                         Close
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* ── CSV-Object step 1: pick a file; Upload runs upload-csv-url + PUT to GCS ── */}
+            {isCsvUploadModalOpen && (
+              <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-3">
+                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                  <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+                    <div>
+                      <h3 className="text-base font-bold text-gray-800">Upload CSV</h3>
+                      <p className="text-xs text-gray-400 mt-0.5">Pick a file — you&apos;ll fill in details next</p>
+                    </div>
+                    <button onClick={handleCloseCsvUploadModal} className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100">
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
+                  </div>
+
+                  <div className="px-6 py-4 space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Select File:</label>
+                      <div className={`border-2 border-dashed rounded-lg p-4 text-center transition-colors ${isUploadingCsv ? 'border-gray-200' : 'border-gray-300 hover:border-blue-500 cursor-pointer'}`}>
+                        <input
+                          id="csvUploadFileInput"
+                          type="file"
+                          onChange={handleSelectCsvUploadFile}
+                          className="hidden"
+                          accept=".csv"
+                          disabled={isUploadingCsv}
+                        />
+                        <label htmlFor="csvUploadFileInput" className={isUploadingCsv ? 'cursor-not-allowed' : 'cursor-pointer'}>
+                          {isUploadingCsv ? (
+                            <svg className="animate-spin h-5 w-5 text-blue-500 mx-auto mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                            </svg>
+                          ) : (
+                            <FaUpload className="text-gray-500 mx-auto mb-2" size={18} />
+                          )}
+                          <p className="text-xs text-gray-600">
+                            {isUploadingCsv ? `Uploading ${csvUploadFile?.name}…` : 'Click to choose a file'}
+                          </p>
+                        </label>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">CSV files only.</p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Filename:</label>
+                      <div className="border border-gray-200 rounded-lg w-full py-2 px-3 text-xs bg-gray-50 truncate">
+                        {csvUploadFile ? <span className="text-blue-600">{csvUploadFile.name}</span> : <span className="text-gray-400">No file selected yet</span>}
+                      </div>
+                    </div>
+                    <div className="flex gap-2 pt-2">
+                      <button type="button" onClick={handleUploadCsv} disabled={!csvUploadFile || isUploadingCsv}
+                        className={`flex-1 text-white text-xs font-bold py-2 px-4 rounded-lg focus:outline-none flex items-center justify-center gap-2 ${!csvUploadFile || isUploadingCsv ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
+                        {isUploadingCsv ? 'Uploading...' : 'Upload'}
+                      </button>
+                      <button type="button" onClick={handleCloseCsvUploadModal} disabled={isUploadingCsv}
+                        className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold py-2 px-4 rounded-lg focus:outline-none">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── CSV-Object step 3: details; Upload runs confirm-csv-upload ── */}
+            {isCsvApproveModalOpen && stagedCsvUpload && (
+              <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-3">
+                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                  <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+                    <div>
+                      <h3 className="text-base font-bold text-gray-800">Approve CSV Upload</h3>
+                      <p className="text-xs text-gray-400 mt-0.5">Fill in the details to finish</p>
+                    </div>
+                    <button onClick={handleCloseCsvApproveModal} className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100">
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleConfirmCsvUpload} className="px-6 py-4 space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Filename</label>
+                      <div className="border border-gray-200 rounded-lg w-full py-2 px-3 text-xs bg-gray-50 truncate text-gray-500">
+                        {stagedCsvUpload.filename}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Month</label>
+                      <div className="border border-gray-200 rounded-lg w-full py-2 px-3 text-xs bg-gray-50 truncate text-gray-500">
+                        {approveMonthYear
+                          ? new Date(`${approveMonthYear}T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                          : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Table Description (optional)</label>
+                      <input type="text" value={approveTableDescription} onChange={(e) => setApproveTableDescription(e.target.value)} disabled={isApprovingCsv}
+                        placeholder="Describe this table"
+                        className="border border-gray-200 rounded-lg w-full py-2 px-3 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50" />
+                    </div>
+                    <div className="flex gap-2 pt-2">
+                      <button type="submit" disabled={isApprovingCsv}
+                        className={`flex-1 text-white text-xs font-bold py-2 px-4 rounded-lg focus:outline-none flex items-center justify-center gap-2 ${isApprovingCsv ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
+                        {isApprovingCsv ? 'Uploading...' : 'Upload'}
+                      </button>
+                      <button type="button" onClick={handleCloseCsvApproveModal} disabled={isApprovingCsv}
+                        className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold py-2 px-4 rounded-lg focus:outline-none">
+                        Cancel
                       </button>
                     </div>
                   </form>
