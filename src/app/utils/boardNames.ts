@@ -4,6 +4,17 @@
 export const BOARD_NAMES_KEY = "boardNames";
 export const BOARD_NAMES_EVENT = "board-names-updated";
 
+// The board page announces which board it is showing, so the sidebar can highlight it
+// (the sidebar stays mounted across navigations and can't rely on its own clicks).
+export const ACTIVE_BOARD_KEY = "activeBoardId";
+export const ACTIVE_BOARD_EVENT = "active-board-changed";
+
+export function announceActiveBoard(boardId: string | null) {
+  if (typeof window === "undefined" || !boardId) return;
+  try { sessionStorage.setItem(ACTIVE_BOARD_KEY, boardId); } catch { /* storage unavailable */ }
+  window.dispatchEvent(new CustomEvent(ACTIVE_BOARD_EVENT, { detail: boardId }));
+}
+
 type BoardNames = { mainBoards: Record<string, string>; boards: Record<string, string> };
 
 export function readBoardNames(mainBoardId: string | null, boardId: string | null): { mainBoard: string; board: string } {

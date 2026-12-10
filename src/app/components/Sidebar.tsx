@@ -6,7 +6,9 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useLanguage } from '../context/LanguageContext';
 import { translateBatch } from '../utils/translateService';
 import Link from 'next/link';
-import { BOARD_NAMES_KEY, BOARD_NAMES_EVENT } from '../utils/boardNames';
+import { createPortal } from 'react-dom';
+import { isCsvUploadEnabled, setCsvUploadEnabled } from '../utils/csvUploadFlag';
+import { BOARD_NAMES_KEY, BOARD_NAMES_EVENT, ACTIVE_BOARD_KEY, ACTIVE_BOARD_EVENT } from '../utils/boardNames';
 import {
   LayoutDashboard,
   ChevronDown,
@@ -165,6 +167,8 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingBoardId, setEditingBoardId] = useState<string | null>(null);
   const [editingBoardActive, setEditingBoardActive] = useState(true);
+  // Whether "+ CSV-Object" shows on this board's Manage Tables (utils/csvUploadFlag.ts)
+  const [csvUploadEnabled, setCsvUploadEnabledState] = useState(true);
 
   const [selectedBoard, setSelectedBoard] = useState<SelectedBoard>(null);
   const router = useRouter();
@@ -293,7 +297,8 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
   // `roles` controls which logged-in role sees the item — Organization and
   // org-groups are OWNER/SUPER_ADMIN-only, the rest stay admin-only.
   const adminNavigationItems = [
-    { id: 'users', label: 'User', href: '/UserList', roles: ['admin', 'owner', 'super_admin'] },
+    // User menu hidden for now — uncomment to bring it back
+    // { id: 'users', label: 'User', href: '/UserList', roles: ['admin', 'owner', 'super_admin'] },
     { id: 'organization', label: 'Organization', href: '/Organization', roles: ['owner'] },
     { id: 'members', label: 'Members', href: '/member-list', roles: ['admin'] },
     { id: 'groups', label: 'Groups', href: '/user-groups', roles: ['admin'] },
@@ -332,7 +337,8 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
     let visible: typeof adminNavigationItems;
     if (orgRole === 'OWNER' || orgRole === 'SUPER_ADMIN') {
       visible = [
-        { id: 'users', label: 'User', href: '/UserList', roles: [] },
+        // User menu hidden for now — uncomment to bring it back
+        // { id: 'users', label: 'User', href: '/UserList', roles: [] },
         { id: 'organization', label: 'Organization', href: '/Organization', roles: [] },
         { id: 'org-groups', label: 'Role', href: '/Groups', roles: [] },
       ];
@@ -666,8 +672,11 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
           try { const e = JSON.parse(errorBody); msg = e.detail || e.message || msg; } catch { /* ignore */ }
           toast.error(msg); return;
         }
+        if (editingBoardId) setCsvUploadEnabled(editingBoardId, csvUploadEnabled);
+        window.dispatchEvent(new Event("csv-upload-flag-changed"));
         toast.success("Board updated successfully!");
         closeModal();
+        if (editingBoardId) setActiveBoardId(String(editingBoardId));
         router.push(`/Container?main_board_id=${selectedBoard?.mainBoardId}&board_id=${editingBoardId}`);
         fetchGroupRefItems();
       } else {
@@ -683,9 +692,12 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
           toast.error(msg); return;
         }
         const newBoard = await response.json();
+        const newBoardId = String(newBoard.id ?? newBoard.board_id ?? "");
+        if (newBoardId) setCsvUploadEnabled(newBoardId, csvUploadEnabled);
         toast.success("Board created successfully!");
         closeModal();
-        router.push(`/Container?main_board_id=${selectedBoard!.mainBoardId}&board_id=${newBoard.id}`);
+        if (newBoardId) setActiveBoardId(newBoardId); // highlight the new board right away
+        router.push(`/Container?main_board_id=${selectedBoard!.mainBoardId}&board_id=${newBoardId}`);
         fetchGroupRefItems();
       }
     } catch { toast.error("An unexpected error occurred"); }
@@ -736,47 +748,40 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
   };
 
   // ─── Delete Board ─────────────────────────────────────────────────────────────
-  const handleDelete = async (boardId: string, mainBoardId: string, boardName: string) => {
-    const ConfirmToast = ({ closeToast }: { closeToast: () => void }) => (
-      <div className="p-3 bg-white rounded-lg shadow-lg">
-        <p className="text-gray-800 text-sm mb-3">Are you sure you want to delete <strong>{boardName}</strong>?</p>
-        <div className="flex justify-end space-x-2">
-          <button onClick={() => closeToast()} className="px-3 py-1.5 text-sm bg-gray-200 text-gray-800 hover:bg-gray-300 rounded">Cancel</button>
-          <button
-            onClick={async () => {
-              closeToast();
-              showGlobalLoader("Deleting Board...");
-              try {
-                let currentUserData: { userId?: string } = {};
-                if (typeof window !== 'undefined') {
-                  const s = sessionStorage.getItem('currentUserData');
-                  currentUserData = s ? JSON.parse(s) : {};
-                }
-                const userId = currentUserData.userId;
-                if (!userId) { toast.error("User not found. Please log in again."); return; }
-                if (!orgId || orgId <= 0) { toast.error("Could not determine your organization. Please reload and try again."); return; }
-                const response = await fetch(`${API_BASE_URL}/rbac/boards/${boardId}?user_id=${userId}&org_id=${orgId}`, {
-                  method: 'DELETE',
-                  headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-API-Key': EXCEL_API_KEY },
-                });
-                if (!response.ok) {
-                  const errorData = await response.json();
-                  throw new Error(errorData.message || "Failed to delete board");
-                }
-                toast.success("Board deleted successfully!");
-                fetchGroupRefItems();
-              } catch (error) {
-                toast.error(error instanceof Error ? error.message : "An error occurred while deleting the board.");
-              } finally { hideGlobalLoader(); }
-            }}
-            className="px-3 py-1.5 text-sm bg-red-500 text-white hover:bg-red-600 rounded"
-          >Delete</button>
-        </div>
-      </div>
-    );
-    toast(<ConfirmToast closeToast={() => { }} />, {
-      position: 'top-center', autoClose: false, closeButton: false, closeOnClick: false, draggable: false, className: '!bg-transparent !shadow-none',
-    });
+  const [pendingBoardDelete, setPendingBoardDelete] = useState<{ boardId: string; boardName: string } | null>(null);
+
+  // Opens the small confirm card (rendered at the end of the component)
+  const handleDelete = async (boardId: string, _mainBoardId: string, boardName: string) => {
+    setPendingBoardDelete({ boardId, boardName });
+  };
+
+  const confirmDeleteBoard = async () => {
+    if (!pendingBoardDelete) return;
+    const { boardId } = pendingBoardDelete;
+    setPendingBoardDelete(null);
+    showGlobalLoader("Deleting Board...");
+    try {
+      let currentUserData: { userId?: string } = {};
+      if (typeof window !== 'undefined') {
+        const s = sessionStorage.getItem('currentUserData');
+        currentUserData = s ? JSON.parse(s) : {};
+      }
+      const userId = currentUserData.userId;
+      if (!userId) { toast.error("User not found. Please log in again."); return; }
+      if (!orgId || orgId <= 0) { toast.error("Could not determine your organization. Please reload and try again."); return; }
+      const response = await fetch(`${API_BASE_URL}/rbac/boards/${boardId}?user_id=${userId}&org_id=${orgId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-API-Key': EXCEL_API_KEY },
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || "Failed to delete board");
+      }
+      toast.success("Board deleted successfully!");
+      fetchGroupRefItems();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "An error occurred while deleting the board.");
+    } finally { hideGlobalLoader(); }
   };
 
   // ─── Plus click (create board) ────────────────────────────────────────────────
@@ -785,6 +790,7 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
     setSelectedBoard({ mainBoardId });
     setNewBoardName(''); setCustomerDbKey('');
     setIsEditMode(false); setEditingBoardId(null);
+    setCsvUploadEnabledState(true);
     setShowModal(true);
      fetchCustomerDbKeys(); 
   };
@@ -820,6 +826,7 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
         setNewBoardName(boardData.name);
         setCustomerDbKey(boardDetails.customer_db_key || '');
         setEditingBoardActive(boardData.is_active);
+        setCsvUploadEnabledState(isCsvUploadEnabled(boardId));
       } else {
         toast.error('Failed to load board details'); return;
       }
@@ -896,6 +903,25 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
   };
 
   const handleBoardClick = (boardId: string) => { setActiveBoardId(boardId); closeMobileMenu(); };
+
+  // Keep the highlight on whichever board the page is showing: the board page
+  // announces its board_id (ACTIVE_BOARD_EVENT); the URL / last announced id cover
+  // reloads and tree refreshes.
+  useEffect(() => {
+    const onActive = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id) setActiveBoardId(String(id));
+    };
+    window.addEventListener(ACTIVE_BOARD_EVENT, onActive);
+    return () => window.removeEventListener(ACTIVE_BOARD_EVENT, onActive);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let id = new URLSearchParams(window.location.search).get('board_id');
+    if (!id) { try { id = sessionStorage.getItem(ACTIVE_BOARD_KEY); } catch { /* */ } }
+    if (id && /Container/.test(pathname || '')) setActiveBoardId(id);
+  }, [pathname, groupRefItems]);
 
   // ─── Highlight search match ───────────────────────────────────────────────────
   const highlight = (text: string, query: string) =>
@@ -1234,6 +1260,15 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
     Examples: customer_db_tally, customer_db_onegcp
   </p> */}
 </div>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={csvUploadEnabled}
+                    onChange={e => setCsvUploadEnabledState(e.target.checked)}
+                    className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                  />
+                  <span className="text-xs font-medium text-gray-700">Enable CSV file upload for this board</span>
+                </label>
                 {newBoardName.trim() && customerDbKey.trim() && (
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-2.5">
                     <p className="text-xs text-blue-800"><span className="font-semibold">{isEditMode ? 'Ready to update:' : 'Ready to create:'}</span> {newBoardName}</p>
@@ -1402,6 +1437,35 @@ const Sidebar: React.FC<SidebarProps> = ({ }) => {
           <div className="absolute top-0 right-0 w-1 h-full cursor-ew-resize bg-blue-600/20 opacity-0 hover:opacity-100 transition-opacity duration-200" onMouseDown={startResizing} />
         )}
       </div>
+
+      {/* ── Delete board confirm: small card, no backdrop ── */}
+      {pendingBoardDelete && typeof document !== 'undefined' && createPortal(
+        <div
+          role="alertdialog"
+          aria-label="Delete board"
+          className="fixed left-1/2 bottom-[12%] -translate-x-1/2 z-[1000000] w-[min(92vw,400px)] bg-white rounded-xl border border-gray-100 shadow-[0_12px_40px_rgba(15,23,42,0.18)] p-4"
+        >
+          <p className="text-[15px] text-gray-800 leading-snug">
+            Are you sure you want to delete <strong>{pendingBoardDelete.boardName}</strong>?
+          </p>
+          <div className="flex justify-end gap-2 mt-4">
+            <button
+              onClick={() => setPendingBoardDelete(null)}
+              className="px-4 py-2 text-sm font-medium rounded-md bg-gray-200 text-gray-800 hover:bg-gray-300 transition-colors"
+              autoFocus
+            >
+              Cancel
+            </button>
+            <button
+              onClick={confirmDeleteBoard}
+              className="px-4 py-2 text-sm font-medium rounded-md bg-red-500 text-white hover:bg-red-600 transition-colors"
+            >
+              Delete
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 };

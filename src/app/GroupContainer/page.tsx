@@ -20,7 +20,7 @@ import React from "react";
 import { saveAs } from 'file-saver';
 import * as XLSX from 'xlsx';
 // import { useDropzone } from "react-dropzone";
-import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, MessageCircle, Users, Settings, LogOut, Eye, EyeOff, X, User as UserIcon, Table2, FileText, FolderOpen, Layers, Filter, ReceiptText, ChartColumn, Search, Play, Pencil, Trash2, RefreshCw, WandSparkles, FileUp, FileSpreadsheet, Maximize2, ArrowDown, ChevronLeft, ChevronRight, FileScan } from 'lucide-react';
+import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, MessageCircle, Users, Settings, LogOut, Eye, EyeOff, X, User as UserIcon, Table2, FileText, FolderOpen, Layers, Filter, ReceiptText, ChartColumn, Search, Play, Pencil, Trash2, RefreshCw, WandSparkles, FileUp, FileSpreadsheet, Maximize2, ArrowDown, ChevronLeft, ChevronRight, FileScan, ChartLine } from 'lucide-react';
 import { Pie, Bar, Line } from "react-chartjs-2";
 import { MdArrowDropDown, MdArrowDropUp } from 'react-icons/md';
 import {
@@ -37,7 +37,8 @@ import {
   type Plugin,
   // ChartData,
 } from "chart.js";
-import { readBoardNames, BOARD_NAMES_EVENT } from "../utils/boardNames";
+import { isCsvUploadEnabled } from "../utils/csvUploadFlag";
+import { readBoardNames, BOARD_NAMES_EVENT, announceActiveBoard } from "../utils/boardNames";
 import { CardGridSkeleton, RowsSkeleton, ChipsSkeleton, ResultSkeleton } from "../components/Skeletons";
 import RunningPrompt from "../components/RunningPrompt";
 import DocumentExtraction from "../components/DocumentExtraction";
@@ -55,6 +56,7 @@ import TransactionData from "../components/transactionData";
 import dynamic from "next/dynamic";
 const ReportComponent = dynamic(() => import("../components/ReportComponent"), { ssr: false });
 const LiveData = dynamic(() => import("../components/LiveData"), { ssr: false });
+const Forecast = dynamic(() => import("../components/Forecast"), { ssr: false });
 
 
 
@@ -337,6 +339,14 @@ function GroupContainerPage() {
   // 2) PUT  the file straight to GCS with session_url (no data through our backend)
   // 3) POST /rbac/data-sources/board/{board_id}/confirm-csv-upload (form) -> creates the records
   const [isCsvUploadModalOpen, setIsCsvUploadModalOpen] = useState(false);
+  // "+ CSV-Object" shows only when "Enable CSV file upload" was ticked for this board
+  const [csvObjectEnabled, setCsvObjectEnabled] = useState(true);
+  useEffect(() => {
+    const read = () => setCsvObjectEnabled(isCsvUploadEnabled(boardId));
+    read();
+    window.addEventListener("csv-upload-flag-changed", read);
+    return () => window.removeEventListener("csv-upload-flag-changed", read);
+  }, [boardId]);
   const [csvUploadFile, setCsvUploadFile] = useState<File | null>(null);
   const [isUploadingCsv, setIsUploadingCsv] = useState(false);
   const [stagedCsvUpload, setStagedCsvUpload] = useState<{ filename: string; gcsPath: string } | null>(null);
@@ -1385,6 +1395,7 @@ useEffect(() => {
     setMainBoardDisplayName("");
     setBoardDisplayName("");
     apply();
+    announceActiveBoard(boardId); // sidebar highlights this board
     window.addEventListener(BOARD_NAMES_EVENT, apply);
 
     // Backup: the per-user tree API (fills in anything the sidebar hasn't shared yet)
@@ -4875,6 +4886,7 @@ const SpeechRecognition =
                   // { key: "timeline",   label: t("tabs.timelineSettings") },
                   // { key: "kpi",           label: t("tabs.kpiUpdates") },
                   { key: "transactionData", label: "Transaction Data",          Icon: ReceiptText },
+                  { key: "forecast",        label: "Forecast",                  Icon: ChartLine },
                   { key: "report",          label: t("tabs.reports"),           Icon: ChartColumn },
                 ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).map(({ key, label, Icon }) => (
                   <button
@@ -4922,6 +4934,7 @@ const SpeechRecognition =
                       // { key: "timeline",   label: t("tabs.timelineSettings") },
                       // { key: "kpi",           label: t("tabs.kpiUpdates") },
                       { key: "transactionData", label: "Transaction Data" },
+                      { key: "forecast",      label: "Forecast" },
                       { key: "report",        label: t("tabs.reports") },
                       { key: "doctodata",     label: "Doc To Data" },
                     ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).find((tab) => tab.key === activeTab)?.label ?? t("header.selectScreen")}
@@ -4945,6 +4958,7 @@ const SpeechRecognition =
                         // { key: "timeline",   label: t("tabs.timelineSettings") },
                         // { key: "kpi",           label: t("tabs.kpiUpdates") },
                         { key: "transactionData", label: "Transaction Data" },
+                        { key: "forecast",      label: "Forecast" },
                         { key: "report",        label: t("tabs.reports") },
                         { key: "doctodata",     label: "Doc To Data" },
                       ].filter((tab) => !(hideUsRestrictedTabs && (tab.key === "report" || tab.key === "kpi" || tab.key === "transactionData"))).map((tab) => (
@@ -6302,13 +6316,15 @@ const SpeechRecognition =
                 >
                   + PG Table
                 </button>
-                <button
-                  className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-                  onClick={() => !isViewer && handleOpenCsvUploadModal()}
-                  disabled={isViewer}
-                >
-                  + CSV-Object
-                </button>
+                {csvObjectEnabled && (
+                  <button
+                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={() => !isViewer && handleOpenCsvUploadModal()}
+                    disabled={isViewer}
+                  >
+                    + CSV-Object
+                  </button>
+                )}
               </div>
             </div>
 
@@ -6706,15 +6722,12 @@ const SpeechRecognition =
                       <p className="text-center text-gray-500 text-sm py-8">No tables found in this database.</p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="min-w-[520px] w-full divide-y divide-gray-200 text-xs">
+                        <table className="min-w-[420px] w-full divide-y divide-gray-200 text-xs">
                           <thead className="bg-gray-50">
                             <tr>
                               <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase">#</th>
                               <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase">Table Name</th>
-                              <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase">Rows</th>
-                              <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase hidden sm:table-cell">Cols</th>
                               <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase hidden sm:table-cell">Size</th>
-                              <th className="px-3 py-2 text-left text-xs font-medium text-gray-600 uppercase hidden sm:table-cell">Created</th>
                               <th className="px-3 py-2 text-center text-xs font-medium text-gray-600 uppercase">Action</th>
                             </tr>
                           </thead>
@@ -6722,13 +6735,8 @@ const SpeechRecognition =
                             {pgTables.map((table, index) => (
                               <tr key={table.table_name} className="hover:bg-blue-50 transition-colors">
                                 <td className="px-3 py-2 text-gray-400">{index + 1}</td>
-                                <td className="px-3 py-2 font-medium text-gray-800 max-w-[120px] truncate">{table.table_name}</td>
-                                <td className="px-3 py-2 text-gray-600">{table.row_count.toLocaleString()}</td>
-                                <td className="px-3 py-2 text-gray-600 hidden sm:table-cell">{table.column_count}</td>
+                                <td className="px-3 py-2 font-medium text-gray-800 max-w-[420px] truncate" title={table.table_name}>{table.table_name}</td>
                                 <td className="px-3 py-2 text-gray-600 hidden sm:table-cell">{table.size}</td>
-                                <td className="px-3 py-2 text-gray-600 hidden sm:table-cell">
-                                  {table.created_at ? new Date(table.created_at).toLocaleDateString() : "—"}
-                                </td>
                                 <td className="px-3 py-2 text-center">
                                   <button
                                     onClick={() => {
@@ -8517,6 +8525,8 @@ const SpeechRecognition =
         {activeTab === "transactionData" && !hideUsRestrictedTabs && (
           <TransactionData />
         )}
+
+        {activeTab === "forecast" && <Forecast />}
 
         {activeTab === "report" && !hideUsRestrictedTabs && (
           <ReportComponent />
