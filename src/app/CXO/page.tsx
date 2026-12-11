@@ -21,7 +21,7 @@ import {
 import type { ChartData as ChartJsData } from 'chart.js';
 import { Bar, Line, Pie } from 'react-chartjs-2';
 import { useRouter } from 'next/navigation';
-import { Menu, X, Settings, BarChart2, FileText, PieChart, TrendingUp, Database, Users, LayoutDashboard, BookOpen, Play, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, ChevronsUpDown, LogOut, Eye, EyeOff, Maximize2, Search, MessageCircle, Sparkles, User as UserIcon, FileSpreadsheet, MessageSquare } from 'lucide-react';
+import { Menu, X, Settings, BarChart2, FileText, PieChart, TrendingUp, Database, Users, LayoutDashboard, BookOpen, Play, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, ChevronsUpDown, LogOut, Eye, EyeOff, Maximize2, Search, MessageCircle, Sparkles, User as UserIcon, FileSpreadsheet, MessageSquare, Mail } from 'lucide-react';
 import { Bricolage_Grotesque, DM_Sans } from 'next/font/google';
 import KPIDashboard from '../Dashboard/page';
 import dynamic from 'next/dynamic';
@@ -186,9 +186,9 @@ export default function CXO() {
   const [filteredPrompt, setFilteredPrompt] = useState<Prompt[]>([]);
   // Track which prompt IDs are AI-generated (loaded from localStorage, same key as Container page)
   const [cxoGeneratedPromptIds, setCxoGeneratedPromptIds] = useState<Set<string>>(new Set());
-  const [toasts, setToasts] = useState<{ id: number; message: string; type: 'error' | 'info' }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; message: string; type: 'error' | 'info' | 'success' }[]>([]);
 
-  const showToast = (message: string, type: 'error' | 'info' = 'error') => {
+  const showToast = (message: string, type: 'error' | 'info' | 'success' = 'error') => {
     const id = Date.now();
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4000);
@@ -277,6 +277,20 @@ export default function CXO() {
   const [selectedDemoBoardId, setSelectedDemoBoardId] = useState<number | null>(null);
   const [demoBoardName, setDemoBoardName] = useState('');
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [showWhatsappModal, setShowWhatsappModal] = useState(false);
+  const [whatsappPhone, setWhatsappPhone] = useState('');
+  const [whatsappReportType, setWhatsappReportType] = useState<'charts-only' | 'complete'>('charts-only');
+  const [whatsappTableOption, setWhatsappTableOption] = useState('limited');
+  const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [emailData, setEmailData] = useState({
+    email: '',
+    subject: 'Your Data Analysis Report',
+    message: '',
+    reportType: 'charts' as 'charts' | 'complete',
+    tableOption: 'limited' as 'limited' | 'all',
+  });
   const [homeSection, setHomeSection] = useState<"mainboard" | "demo" | null>(null);
   const [promptHeader, setPromptHeader] = useState('');
   const [tableFilter, setTableFilter] = useState('');
@@ -807,7 +821,8 @@ export default function CXO() {
     saveAs(data, "table_data.xlsx");
   };
 
-  const downloadPPT = (includeTableData = true, tableRowOption = 'limited') => {
+  // returnBase64=true builds the same deck but returns it (for Send Email) instead of downloading.
+  const downloadPPT = async (includeTableData = true, tableRowOption = 'limited', returnBase64 = false): Promise<string | void> => {
     try {
       let ppt = new PptxGenJS();
       ppt.author = "Data Analysis Tool";
@@ -934,8 +949,100 @@ export default function CXO() {
       else if (tableRowOption === 'all') fileName += "_All_Data";
       else fileName += "_Limited_Data";
       fileName += ".pptx";
-      ppt.writeFile({ fileName });
-    } catch (e) { console.error(e); }
+      if (returnBase64) return (await ppt.write({ outputType: 'base64' })) as string;
+      await ppt.writeFile({ fileName });
+    } catch (e) {
+      console.error(e);
+      if (returnBase64) throw e;
+    }
+  };
+
+  const sendViaWhatsapp = async () => {
+    const digitsOnly = whatsappPhone.replace(/[^0-9]/g, '');
+    if (!digitsOnly) {
+      showToast('Please enter a phone number');
+      return;
+    }
+    if (digitsOnly.length < 10) {
+      showToast('Please enter a valid phone number with country code');
+      return;
+    }
+    setIsSendingWhatsapp(true);
+    try {
+      // Generate PPT client-side using PptxGenJS (same as download/email, avoids CORS/backend issues)
+      const pptBase64 = await downloadPPT(
+        whatsappReportType === 'complete',
+        whatsappTableOption,
+        true
+      ) as string;
+
+      if (!pptBase64) {
+        throw new Error('Failed to generate PPT — please check that there is chart/table data available.');
+      }
+
+      const response = await fetch('/api/send-report-whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: digitsOnly, pptBase64 }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || result.error || `HTTP ${response.status}`);
+      }
+
+      showToast('Report sent via WhatsApp successfully!', 'success');
+      setWhatsappPhone('');
+    } catch (error) {
+      console.error('Error sending WhatsApp message:', error);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      showToast(`Failed to send via WhatsApp: ${errorMessage}`);
+    } finally {
+      setIsSendingWhatsapp(false);
+      setShowWhatsappModal(false);
+      setShowDownloadModal(false);
+    }
+  };
+
+  const sendViaEmail = async () => {
+    const recipient = emailData.email.trim();
+    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      showToast('Please enter a valid recipient email address.');
+      return;
+    }
+    setIsSendingEmail(true);
+    try {
+      const includeTable = emailData.reportType === 'complete';
+      const pptBase64 = await downloadPPT(includeTable, emailData.tableOption, true);
+      if (!pptBase64) throw new Error('Failed to generate the PPT report.');
+      const res = await fetch('/api/send-report-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipientEmail: recipient,
+          subject: emailData.subject || 'Your Data Analysis Report',
+          message: emailData.message || '',
+          reportType: includeTable ? 'complete' : 'charts-only',
+          tableOption: emailData.tableOption,
+          pptBase64,
+        }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        const errMsg = result.error || result.message || `HTTP ${res.status}`;
+        if (String(errMsg).includes('OverQuota') || String(errMsg).includes('out of storage space')) {
+          throw new Error("The recipient's inbox is full. Please use a different email address.");
+        }
+        throw new Error(errMsg);
+      }
+      showToast('Email sent successfully!', 'success');
+      setShowEmailModal(false);
+    } catch (err) {
+      showToast(`Failed to send email: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsSendingEmail(false);
+    }
   };
 
   const handleRePrompt = async () => {
@@ -2167,6 +2274,18 @@ export default function CXO() {
               >
                 Download
               </button>
+              <button
+                onClick={() => { setEmailData(d => ({ ...d, reportType: 'charts', tableOption: 'limited' })); setShowDownloadModal(false); setShowEmailModal(true); }}
+                className="flex-1 py-2 bg-green-600 text-white rounded font-medium hover:bg-green-700 transition-colors"
+              >
+                Send via Email
+              </button>
+              <button
+                onClick={() => { setWhatsappReportType('charts-only'); setWhatsappTableOption('limited'); setShowWhatsappModal(true); }}
+                className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors flex items-center justify-center gap-1.5"
+              >
+                <MessageCircle className="w-4 h-4" /> WhatsApp
+              </button>
             </div>
             <div className="border-t border-gray-200 pt-4 mb-4">
               <p className="font-bold mb-2">Include table data in report:</p>
@@ -2192,6 +2311,29 @@ export default function CXO() {
                 >
                   Download
                 </button>
+                <button
+                  onClick={() => {
+                    const el = document.querySelector('input[name="cxoTableRows"]:checked') as HTMLInputElement | null;
+                    const opt: 'limited' | 'all' = el?.value === 'all' ? 'all' : 'limited';
+                    setEmailData(d => ({ ...d, reportType: 'complete', tableOption: opt }));
+                    setShowDownloadModal(false);
+                    setShowEmailModal(true);
+                  }}
+                  className="flex-1 py-2 bg-green-600 text-white rounded font-medium hover:bg-green-700 transition-colors"
+                >
+                  Send via Email
+                </button>
+                <button
+                  onClick={() => {
+                    const el = document.querySelector('input[name="cxoTableRows"]:checked') as HTMLInputElement | null;
+                    setWhatsappReportType('complete');
+                    setWhatsappTableOption(el?.value === 'all' ? 'all' : 'limited');
+                    setShowWhatsappModal(true);
+                  }}
+                  className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> WhatsApp
+                </button>
               </div>
             </div>
             <button
@@ -2200,6 +2342,66 @@ export default function CXO() {
             >
               Cancel
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Send Email Modal — emails the same PPT the Download button builds */}
+      {showEmailModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[200]" onClick={() => !isSendingEmail && setShowEmailModal(false)}>
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full mx-4 overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-center px-5 py-4 border-b border-gray-200">
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2"><Mail className="w-4 h-4 text-[#2563EB]" /> Send Report via Email</h2>
+              <button onClick={() => setShowEmailModal(false)} disabled={isSendingEmail} className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-full disabled:opacity-50">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Recipient email</label>
+                <input type="email" value={emailData.email} onChange={e => setEmailData({ ...emailData, email: e.target.value })} placeholder="name@company.com" autoFocus
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Subject</label>
+                <input type="text" value={emailData.subject} onChange={e => setEmailData({ ...emailData, subject: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Message <span className="font-normal text-gray-400">(optional)</span></label>
+                <textarea rows={3} value={emailData.message} onChange={e => setEmailData({ ...emailData, message: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 resize-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Report content</label>
+                <div className="flex gap-2">
+                  {([['charts', 'Charts only'], ['complete', 'Charts + table']] as const).map(([val, label]) => (
+                    <button key={val} type="button" onClick={() => setEmailData({ ...emailData, reportType: val })}
+                      className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${emailData.reportType === val ? 'bg-[#2563EB] border-[#2563EB] text-white' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {emailData.reportType === 'complete' && (
+                <div className="flex gap-4 text-sm text-gray-700">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="cxoEmailRows" checked={emailData.tableOption === 'limited'} onChange={() => setEmailData({ ...emailData, tableOption: 'limited' })} />
+                    First 20 rows
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="cxoEmailRows" checked={emailData.tableOption === 'all'} onChange={() => setEmailData({ ...emailData, tableOption: 'all' })} />
+                    All rows
+                  </label>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 border-t bg-gray-50">
+              <button onClick={() => setShowEmailModal(false)} disabled={isSendingEmail} className="px-4 py-2 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">Cancel</button>
+              <button onClick={sendViaEmail} disabled={isSendingEmail} className="px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-lg hover:bg-[#1D4ED8] disabled:opacity-50 flex items-center gap-1.5">
+                {isSendingEmail ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white" />Sending...</>) : (<><Mail className="w-3.5 h-3.5" />Send Email</>)}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2242,11 +2444,84 @@ export default function CXO() {
         </div>
       )}
 
+      {/* WhatsApp Modal */}
+      {showWhatsappModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[250] p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-gradient-to-r from-emerald-50 to-teal-50">
+              <h3 className="text-base font-bold text-emerald-700 flex items-center gap-1.5">
+                <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 004.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0012.04 2m0 1.67a8.23 8.23 0 018.24 8.24c0 4.54-3.7 8.23-8.24 8.23a8.2 8.2 0 01-4.19-1.15l-.3-.17-3.12.82.83-3.04-.2-.32a8.2 8.2 0 01-1.26-4.37c0-4.54 3.7-8.24 8.24-8.24m-4.52 4.31c-.16 0-.42.06-.64.3-.22.24-.85.83-.85 2.02s.87 2.35.99 2.51c.12.16 1.7 2.7 4.2 3.68 2.08.82 2.5.66 2.95.62.45-.04 1.46-.6 1.66-1.18.2-.58.2-1.07.14-1.18-.06-.1-.22-.16-.46-.28-.24-.12-1.46-.72-1.68-.8-.23-.08-.39-.12-.56.12-.16.24-.63.8-.78.96-.14.16-.28.18-.52.06-.24-.12-1.02-.38-1.94-1.2-.72-.64-1.2-1.43-1.34-1.67-.14-.24-.02-.37.11-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.56-1.35-.77-1.85-.2-.48-.4-.42-.56-.43z"/></svg>
+                Send via WhatsApp
+              </h3>
+              <button
+                onClick={() => {
+                  if (isSendingWhatsapp) return;
+                  setShowWhatsappModal(false);
+                  setWhatsappPhone('');
+                }}
+                className="p-1 text-gray-400 hover:text-gray-600 hover:bg-white rounded-full transition-colors"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="p-5">
+              <div className="mb-3 px-3 py-2 bg-emerald-50 border-l-4 border-emerald-400 rounded-lg">
+                <p className="text-xs text-emerald-800">
+                  <strong>Report:</strong> {whatsappReportType === 'complete' ? 'Complete Report' : 'Charts Only'}
+                  {whatsappReportType === 'complete' && (
+                    <> · <strong>Table:</strong> {whatsappTableOption === 'all' ? 'All rows' : 'First 20 rows'}</>
+                  )}
+                </p>
+              </div>
+
+              <label htmlFor="cxoWhatsappPhone" className="block text-xs font-medium text-gray-700 mb-1">
+                WhatsApp Number *
+              </label>
+              <input
+                type="tel"
+                id="cxoWhatsappPhone"
+                value={whatsappPhone}
+                onChange={(e) => setWhatsappPhone(e.target.value)}
+                disabled={isSendingWhatsapp}
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:bg-gray-50 mb-1"
+                placeholder="e.g. 919876543210"
+              />
+              <p className="text-[11px] text-gray-400 mb-4">Include the country code, digits only.</p>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={sendViaWhatsapp}
+                  disabled={isSendingWhatsapp}
+                  className="flex-1 py-2 text-sm bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-1.5"
+                >
+                  {isSendingWhatsapp ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-2 border-white border-t-transparent" />Sending...</>) : 'Send'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWhatsappModal(false);
+                    setWhatsappPhone('');
+                  }}
+                  disabled={isSendingWhatsapp}
+                  className="flex-1 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 disabled:opacity-60 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Toast notifications */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 flex flex-col gap-2 z-[200] pointer-events-none">
         {toasts.map(t => (
-          <div key={t.id} className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white animate-fade-in ${t.type === 'error' ? 'bg-red-600' : 'bg-blue-600'}`}>
-            <span>{t.type === 'error' ? '✕' : 'ℹ'}</span>
+          <div key={t.id} className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white animate-fade-in ${t.type === 'error' ? 'bg-red-600' : t.type === 'success' ? 'bg-emerald-600' : 'bg-blue-600'}`}>
+            <span>{t.type === 'error' ? '✕' : t.type === 'success' ? '✓' : 'ℹ'}</span>
             <span>{t.message}</span>
           </div>
         ))}

@@ -7248,7 +7248,7 @@ const SpeechRecognition =
                     <div className="flex gap-2 pt-2">
                       <button type="submit" disabled={isApprovingCsv}
                         className={`flex-1 text-white text-xs font-bold py-2 px-4 rounded-lg focus:outline-none flex items-center justify-center gap-2 ${isApprovingCsv ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
-                        {isApprovingCsv ? 'Uploading...' : 'Upload'}
+                        {isApprovingCsv ? 'Approving...' : 'Approve'}
                       </button>
                       <button type="button" onClick={handleCloseCsvApproveModal} disabled={isApprovingCsv}
                         className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold py-2 px-4 rounded-lg focus:outline-none">

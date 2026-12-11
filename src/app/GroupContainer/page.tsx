@@ -505,6 +505,7 @@ function GroupContainerPage() {
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailData, setEmailData] = useState({ email: '', subject: '', message: '', tableOption: 'limited', reportType: '' });
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const [whatsappData, setWhatsappData] = useState({ phoneNumber: '', message: '', tableOption: 'limited', reportType: '' });
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -1739,6 +1740,7 @@ useEffect(() => {
       toast.error('Please enter a recipient WhatsApp number');
       return;
     }
+    setIsSendingWhatsApp(true);
     try {
       // Generate PPT client-side using PptxGenJS (same as download/email, avoids CORS/backend issues)
       const pptBase64 = await downloadPPT(
@@ -1751,7 +1753,7 @@ useEffect(() => {
         throw new Error('Failed to generate PPT — please check that there is chart/table data available.');
       }
 
-      // Send via Next.js API route (calls Twilio's WhatsApp API server-side, no CORS)
+      // Send via Next.js API route (/api/send-report-whatsapp → WhatsApp integration service; fixed 'document' template)
       const response = await fetch('/api/send-report-whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1776,6 +1778,7 @@ useEffect(() => {
       const errorMessage = error instanceof Error ? error.message : String(error);
       toast.error(`Failed to send WhatsApp message: ${errorMessage}`);
     } finally {
+      setIsSendingWhatsApp(false);
       setShowWhatsAppModal(false);
       setShowDownloadModal(false);
     }
@@ -5906,7 +5909,7 @@ const SpeechRecognition =
                                         >
                                           Send via Email
                                         </button>
-                                        {/* <button
+                                        <button
                                           onClick={() => {
                                             const selectedOptionElement = document.querySelector('input[name="tableRows"]:checked');
                                             const selectedOption = selectedOptionElement ? (selectedOptionElement as HTMLInputElement).value : 'limited';
@@ -5920,7 +5923,7 @@ const SpeechRecognition =
                                           className="py-1.5 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors text-sm flex items-center justify-center gap-1"
                                         >
                                           <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-                                        </button> */}
+                                        </button>
                                       </div>
 
                                       <div className="border-t border-gray-200 pt-3 mb-3">
@@ -5977,7 +5980,7 @@ const SpeechRecognition =
                                           >
                                             Send via Email
                                           </button>
-                                          {/* <button
+                                          <button
                                             onClick={() => {
                                               const selectedOptionElement = document.querySelector('input[name="tableRows"]:checked');
                                               const selectedOption = selectedOptionElement ? (selectedOptionElement as HTMLInputElement).value : 'limited';
@@ -5991,7 +5994,7 @@ const SpeechRecognition =
                                             className="py-1.5 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors text-sm flex items-center justify-center gap-1"
                                           >
                                             <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-                                          </button> */}
+                                          </button>
                                         </div>
                                       </div>
 
@@ -6157,19 +6160,6 @@ const SpeechRecognition =
                                           <p className="mt-1 text-xs text-gray-400">Include the country code, e.g. +91 for India.</p>
                                         </div>
 
-                                        <div>
-                                          <label htmlFor="whatsappMessage" className="block text-sm font-medium text-gray-700 mb-1">
-                                            Additional Message (Optional)
-                                          </label>
-                                          <textarea
-                                            id="whatsappMessage"
-                                            value={whatsappData.message}
-                                            onChange={(e) => setWhatsappData(prev => ({ ...prev, message: e.target.value }))}
-                                            rows={4}
-                                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#25D366] focus:border-transparent"
-                                            placeholder="Enter any additional message..."
-                                          />
-                                        </div>
 
                                         <div className="bg-yellow-50 border-l-4 border-yellow-400 p-3 rounded">
                                           <div className="flex">
@@ -6198,9 +6188,10 @@ const SpeechRecognition =
                                               const tableOption = whatsappData.tableOption || 'limited';
                                               sendViaWhatsApp(includeTable, tableOption);
                                             }}
-                                            className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors"
+                                            disabled={isSendingWhatsApp}
+                                            className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors disabled:opacity-60"
                                           >
-                                            Send WhatsApp
+                                            {isSendingWhatsApp ? 'Sending...' : 'Send WhatsApp'}
                                           </button>
                                           <button
                                             type="button"
@@ -7166,7 +7157,7 @@ const SpeechRecognition =
                     <div className="flex gap-2 pt-2">
                       <button type="submit" disabled={isApprovingCsv}
                         className={`flex-1 text-white text-xs font-bold py-2 px-4 rounded-lg focus:outline-none flex items-center justify-center gap-2 ${isApprovingCsv ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
-                        {isApprovingCsv ? 'Uploading...' : 'Upload'}
+                        {isApprovingCsv ? 'Approving...' : 'Approve'}
                       </button>
                       <button type="button" onClick={handleCloseCsvApproveModal} disabled={isApprovingCsv}
                         className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold py-2 px-4 rounded-lg focus:outline-none">
@@ -8095,19 +8086,6 @@ const SpeechRecognition =
                                           <p className="mt-1 text-xs text-gray-400">Include the country code, e.g. +91 for India.</p>
                                         </div>
 
-                                        <div>
-                                          <label htmlFor="whatsappMessage" className="block text-sm font-medium text-gray-700 mb-1">
-                                            Additional Message (Optional)
-                                          </label>
-                                          <textarea
-                                            id="whatsappMessage"
-                                            value={whatsappData.message}
-                                            onChange={(e) => setWhatsappData(prev => ({ ...prev, message: e.target.value }))}
-                                            rows={4}
-                                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#25D366] focus:border-transparent"
-                                            placeholder="Enter any additional message..."
-                                          />
-                                        </div>
 
                                         <div className="bg-yellow-50 border-l-4 border-yellow-400 p-3 rounded">
                                           <div className="flex">
@@ -8136,9 +8114,10 @@ const SpeechRecognition =
                                               const tableOption = whatsappData.tableOption || 'limited';
                                               sendViaWhatsApp(includeTable, tableOption);
                                             }}
-                                            className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors"
+                                            disabled={isSendingWhatsApp}
+                                            className="flex-1 py-2 bg-[#25D366] text-white rounded font-medium hover:bg-[#1ebe5d] transition-colors disabled:opacity-60"
                                           >
-                                            Send WhatsApp
+                                            {isSendingWhatsApp ? 'Sending...' : 'Send WhatsApp'}
                                           </button>
                                           <button
                                             type="button"
