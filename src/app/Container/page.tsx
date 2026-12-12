@@ -20,7 +20,7 @@ import React from "react";
 import { saveAs } from 'file-saver';
 import * as XLSX from 'xlsx';
 // import { useDropzone } from "react-dropzone";
-import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, Users, ArrowRight, Settings, LogOut, Eye, EyeOff, X, User as UserIcon, Table2, FileText, MessageCircle, FolderOpen, Layers, Workflow, TrendingUp, ChartColumn, Search, Play, Pencil, Trash2, RefreshCw, WandSparkles, FileUp, FileSpreadsheet, Maximize2, ArrowDown, ChevronLeft, ChevronRight, FileScan, ChartLine } from 'lucide-react';
+import { PencilIcon, TrashIcon, PlusIcon, CheckIcon, ChevronUpIcon, ChevronDownIcon, Edit, Sparkles, LayoutGrid, MousePointerClick, Users, ArrowRight, Settings, LogOut, Eye, EyeOff, X, User as UserIcon, Table2, FileText, MessageCircle, FolderOpen, Layers, Workflow, TrendingUp, ChartColumn, Search, Play, Pencil, Trash2, RefreshCw, WandSparkles, FileUp, FileSpreadsheet, Maximize2, ArrowDown, ChevronLeft, ChevronRight, FileScan, ChartLine, ReceiptText } from 'lucide-react';
 import { Pie, Bar, Line } from "react-chartjs-2";
 import { MdArrowDropDown, MdArrowDropUp } from 'react-icons/md';
 import {
@@ -56,6 +56,7 @@ import dynamic from "next/dynamic";
 const ReportComponent = dynamic(() => import("../components/ReportComponent"), { ssr: false });
 const LiveData = dynamic(() => import("../components/LiveData"), { ssr: false });
 const Forecast = dynamic(() => import("../components/Forecast"), { ssr: false });
+import TransactionData from "../components/transactionData";
 
 
 
@@ -5159,6 +5160,7 @@ const SpeechRecognition =
                   // { key: "parameter",  label: t("tabs.parameterSettings") },
                   // { key: "timeline",   label: t("tabs.timelineSettings") },
                   { key: "kpi",           label: t("tabs.kpiUpdates"),        Icon: TrendingUp },
+                  { key: "transactionData", label: "Transaction Data",          Icon: ReceiptText },
                   { key: "forecast",        label: "Forecast",                  Icon: ChartLine },
                   { key: "report",        label: t("tabs.reports"),           Icon: ChartColumn },
                 ].map(({ key, label, Icon }) => (
@@ -5206,6 +5208,7 @@ const SpeechRecognition =
                       // { key: "parameter",  label: t("tabs.parameterSettings") },
                       // { key: "timeline",   label: t("tabs.timelineSettings") },
                       { key: "kpi",           label: t("tabs.kpiUpdates") },
+                      { key: "transactionData", label: "Transaction Data" },
                       { key: "forecast",      label: "Forecast" },
                       { key: "report",        label: t("tabs.reports") },
                       { key: "doctodata",     label: "Doc To Data" },
@@ -5229,6 +5232,7 @@ const SpeechRecognition =
                         // { key: "parameter",  label: t("tabs.parameterSettings") },
                         // { key: "timeline",   label: t("tabs.timelineSettings") },
                         { key: "kpi",           label: t("tabs.kpiUpdates") },
+                        { key: "transactionData", label: "Transaction Data" },
                         { key: "forecast",      label: "Forecast" },
                         { key: "report",        label: t("tabs.reports") },
                         { key: "doctodata",     label: "Doc To Data" },
@@ -8428,6 +8432,8 @@ const SpeechRecognition =
         {activeTab === "kpi" && (
           <KpiUpdates />
         )}
+
+        {activeTab === "transactionData" && <TransactionData />}
 
         {activeTab === "forecast" && <Forecast />}
 
